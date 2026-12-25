@@ -8,7 +8,8 @@ import java.time.format.DateTimeFormatter
 
 class MockShiftProvider(
     private val userRepository: UserRepository,
-    private val w2wColorRepository: W2WColorRepository
+    private val w2wColorRepository: W2WColorRepository,
+    private val clock: java.time.Clock = java.time.Clock.system(TimeService.ZONE_ID)
 ) : ShiftProvider {
 
   override fun getAssignedShifts(): List<Shift> {
@@ -27,7 +28,7 @@ class MockShiftProvider(
       return emptyList()
     }
 
-    val today = DATE_FORMATTER.format(TimeService.getTodayDate())
+    val today = DATE_FORMATTER.format(java.time.LocalDate.now(clock.withZone(TimeService.ZONE_ID)))
     val shifts = mutableListOf<Shift>()
 
     LOGGER.debug("Generating mock shifts for {} users with {} active colors", users.size, activeColors.size)

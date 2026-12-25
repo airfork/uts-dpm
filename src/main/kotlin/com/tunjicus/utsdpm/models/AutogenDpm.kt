@@ -15,10 +15,10 @@ private constructor(
     val type: Dpm,
     val notes: String
 ) {
-  fun toDpm(): UserDpm {
+  fun toDpm(day: java.time.LocalDate = TimeService.getTodayDate()): UserDpm {
     val userDpm = UserDpm()
     userDpm.block = block
-    userDpm.date = TimeService.getTodayDate()
+    userDpm.date = day
     userDpm.dpmType = type
     userDpm.location = location
     userDpm.notes = notes

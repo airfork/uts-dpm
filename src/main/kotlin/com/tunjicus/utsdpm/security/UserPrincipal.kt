@@ -8,6 +8,8 @@ import org.springframework.security.core.userdetails.UserDetails
 class UserPrincipal
 private constructor(user: User, private val authorities: MutableCollection<GrantedAuthority>) :
     UserDetails {
+  val accountId: Int = requireNotNull(user.id)
+  private val enabled = user.enabled
   private var username: String
   private var password: String
 
@@ -28,11 +30,11 @@ private constructor(user: User, private val authorities: MutableCollection<Grant
 
   override fun isCredentialsNonExpired(): Boolean = true
 
-  override fun isEnabled(): Boolean = true
+  override fun isEnabled(): Boolean = enabled
 
   companion object {
     fun fromUser(user: User): UserPrincipal {
-      val role = "ROLE_" + (user.role?.roleName ?: "DRIVER")
+      val role = "ROLE_" + user.currentRole()
       return UserPrincipal(user, mutableListOf(SimpleGrantedAuthority(role)))
     }
   }

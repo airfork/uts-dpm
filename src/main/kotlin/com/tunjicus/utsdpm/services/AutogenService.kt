@@ -4,17 +4,21 @@ import com.tunjicus.utsdpm.dtos.AutogenDpmDto
 import com.tunjicus.utsdpm.dtos.AutogenWrapperDto
 import com.tunjicus.utsdpm.entities.AutoSubmission
 import com.tunjicus.utsdpm.exceptions.AutoSubmitAlreadyCalledException
+import com.tunjicus.utsdpm.exceptions.AutogenException
 import com.tunjicus.utsdpm.helpers.BlockComparator
 import com.tunjicus.utsdpm.helpers.FormatHelpers
 import com.tunjicus.utsdpm.models.AutogenDpm
 import com.tunjicus.utsdpm.models.Shift
 import com.tunjicus.utsdpm.repositories.AutoSubmissionRepository
 import com.tunjicus.utsdpm.repositories.W2WColorRepository
+import java.time.Clock
+import java.time.LocalDate
+import java.time.ZonedDateTime
+import org.hibernate.exception.ConstraintViolationException
 import org.slf4j.LoggerFactory
-import org.springframework.scheduling.annotation.Scheduled
+import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
-import java.util.concurrent.CopyOnWriteArrayList
 
 @Service
 class AutogenService(
@@ -22,88 +26,46 @@ class AutogenService(
     private val userDpmService: UserDpmService,
     private val authService: AuthService,
     private val w2wColorRepository: W2WColorRepository,
+    private val clock: Clock,
     private val shiftProvider: ShiftProvider
 ) {
   fun autogenDtos(): AutogenWrapperDto {
-    LOGGER.debug("autogenDtos() called - checking if already submitted today")
-
-    if (!alreadyCalledToday()) {
-      LOGGER.debug("Not yet submitted today - generating new autogen DPMs")
-      val dpms = autogen().map(AutogenDpmDto::from)
-      LOGGER.debug("Generated {} autogen DPM DTOs", dpms.size)
-      return AutogenWrapperDto(dpms = dpms)
+    val existing = submissionOn(today())
+    // A timestamp is evidence of a submission, never of what was in the batch.
+    if (existing != null) {
+      return AutogenWrapperDto(FormatHelpers.submittedAt(existing.submitted), emptyList())
     }
-
-    LOGGER.debug("Already submitted today - returning cached/regenerated DPMs")
-    // handle case where app restarts and DPMs have already been submitted
-    if (autogenDpms.isEmpty()) {
-      LOGGER.debug("Cache is empty after restart - regenerating DPMs")
-      autogenDpms.addAll(autogen().map(AutogenDpmDto::from))
-    }
-    return AutogenWrapperDto(
-        FormatHelpers.submittedAt(
-            lastSubmission().submitted.withZoneSameInstant(TimeService.ZONE_ID)),
-        autogenDpms)
+    return AutogenWrapperDto(dpms = autogen().map(AutogenDpmDto::from))
   }
 
   @Transactional
   fun autoSubmit() {
-    LOGGER.debug("autoSubmit() called - checking if already submitted today")
-
-    if (alreadyCalledToday()) {
-      LOGGER.warn("autoSubmit() called but already submitted today - throwing exception")
-      throw AutoSubmitAlreadyCalledException()
-    }
-
+    val day = today()
+    if (submissionOn(day) != null) throw AutoSubmitAlreadyCalledException()
     val dpms = autogen()
-    LOGGER.info("Submitting {} autogen DPMs", dpms.size)
-
+    if (dpms.isEmpty()) throw AutogenException("No eligible shifts to submit")
     val currentUser = authService.getCurrentUser()
-    LOGGER.debug("Current user for submission: {}", currentUser.username)
+    for (dpm in dpms) userDpmService.newDpm(dpm, currentUser)
 
-    var successCount = 0
-    var failCount = 0
-    for (dpm in dpms) {
-      try {
-        LOGGER.debug("Creating DPM for user: {} {}, type: {}, block: {}",
-            dpm.name.split(" ").firstOrNull(), dpm.name.split(" ").lastOrNull(),
-            dpm.type.dpmName, dpm.block)
-        userDpmService.newDpm(dpm, currentUser)
-        successCount++
-      } catch (e: Exception) {
-        failCount++
-        LOGGER.warn("Exception creating autogen dpm for {}: {}", dpm.name, e.message, e)
+    val at = ZonedDateTime.now(clock.withZone(TimeService.ZONE_ID))
+    if (at.toLocalDate() != day) throw AutogenException("Service day changed. Refresh the batch.")
+    // The SQL bridge reserves this day in the same transaction as the new rows.
+    try {
+      autoSubmissionRepository.save(AutoSubmission().apply { submitted = at })
+    } catch (error: DataIntegrityViolationException) {
+      val violation = error.cause as? ConstraintViolationException
+      if (violation?.sqlState == "23505" && violation.constraintName == "autogen_days_pkey") {
+        throw AutoSubmitAlreadyCalledException()
       }
+      throw error
     }
-
-    LOGGER.info("AutoSubmit complete: {} succeeded, {} failed out of {} total",
-        successCount, failCount, dpms.size)
-
-    autogenDpms.clear()
-    autogenDpms.addAll(dpms.map(AutogenDpmDto::from))
-    autoSubmissionRepository.save(AutoSubmission())
-    LOGGER.debug("AutoSubmission record saved")
   }
 
-  // Run daily
-  // Delay one hour so repeated starts don't trigger event
-  @Scheduled(fixedRate = 1000 * 60 * 60 * 24, initialDelay = 1000 * 60 * 60)
-  @Transactional
-  fun cleanupAutoSubmissionsTable() {
-    LOGGER.info("Running auto submissions cleanup job")
-    val monthAgo = TimeService.getTodayZonedDateTime().minusMonths(1)
-    val rowsDeleted = autoSubmissionRepository.deleteBySubmittedBefore(monthAgo)
+  private fun today(): LocalDate = LocalDate.now(clock.withZone(TimeService.ZONE_ID))
 
-    LOGGER.info("Cleanup job complete - $rowsDeleted entries removed")
-  }
-
-  private fun alreadyCalledToday(): Boolean =
-      TimeService.getTodayDate()
-          .isEqual(
-              lastSubmission().submitted.withZoneSameInstant(TimeService.ZONE_ID).toLocalDate())
-
-  private fun lastSubmission(): AutoSubmission =
-      autoSubmissionRepository.findMostRecent() ?: AutoSubmission.min()
+  private fun submissionOn(day: LocalDate): AutoSubmission? =
+      autoSubmissionRepository.latestInDay(
+          day.atStartOfDay(TimeService.ZONE_ID), day.plusDays(1).atStartOfDay(TimeService.ZONE_ID))
 
   private fun autogen(): List<AutogenDpm> {
     LOGGER.debug("Building DPM color map from active W2W colors")
@@ -150,6 +112,5 @@ class AutogenService(
 
   companion object {
     private val LOGGER = LoggerFactory.getLogger(AutogenService::class.java)
-    private val autogenDpms = CopyOnWriteArrayList<AutogenDpmDto>()
   }
 }

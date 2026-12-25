@@ -13,11 +13,12 @@ import java.time.format.DateTimeFormatter
 
 class RealShiftProvider(
     private val appProperties: AppProperties,
-    private val objectMapper: ObjectMapper
+    private val objectMapper: ObjectMapper,
+    private val clock: java.time.Clock = java.time.Clock.system(TimeService.ZONE_ID)
 ) : ShiftProvider {
 
   override fun getAssignedShifts(): List<Shift> {
-    val today = DATE_FORMATTER.format(TimeService.getTodayDate())
+    val today = DATE_FORMATTER.format(java.time.LocalDate.now(clock.withZone(TimeService.ZONE_ID)))
     val url =
         UriComponentsBuilder.fromUriString(ASSIGNED_SHIFT_URL)
             .queryParam("start_date", today)

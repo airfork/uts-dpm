@@ -34,7 +34,7 @@ class UserControllerTest {
   @MockitoBean private lateinit var jwtProvider: JwtProvider
 
   @Test
-  @WithMockUser
+  @WithMockUser(roles = ["SUPERVISOR"])
   fun `should return all user names on GET users names`() {
     val usernames = listOf(UsernameDto(1, "John Doe"), UsernameDto(2, "Jane Smith"))
 

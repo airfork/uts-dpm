@@ -2,6 +2,7 @@ package com.tunjicus.utsdpm.entities
 
 import com.tunjicus.utsdpm.enums.RoleName
 import jakarta.persistence.*
+import org.hibernate.annotations.ColumnDefault
 
 @Entity
 @Table(name = "users")
@@ -20,6 +21,22 @@ class User {
   @Column(name = "lastname", nullable = false, length = 60) var lastname: String? = null
 
   @Column(name = "fulltime", nullable = false) var fullTime: Boolean? = null
+
+  // Account access is controlled separately. Ordinary profile or balance saves may be stale.
+  @ColumnDefault("true")
+  @Column(name = "enabled", nullable = false, updatable = false)
+  var enabled: Boolean = true
+    protected set
+
+  @ColumnDefault("0")
+  @Column(name = "revision", nullable = false, insertable = false, updatable = false)
+  var revision: Long = 0
+    protected set
+
+  @ColumnDefault("0")
+  @Column(name = "address_revision", nullable = false, insertable = false, updatable = false)
+  var addressRevision: Long = 0
+    protected set
 
   @Column(name = "changed") var changed: Boolean? = false
 
@@ -80,6 +97,10 @@ class User {
     result = 31 * result + (role?.hashCode() ?: 0)
     return result
   }
+
+  fun displayName() = "${firstname.orEmpty().trim()} ${lastname.orEmpty().trim()}".trim()
+
+  fun currentRole() = role?.roleName?.name ?: "DRIVER"
 
   fun hasAnyRole(vararg roles: RoleName): Boolean {
     // shadow role to avoid smart cast issues

@@ -1,0 +1,139 @@
+package com.tunjicus.utsdpm.paired
+
+import com.tunjicus.utsdpm.UtsDpmBackendApplication
+import com.tunjicus.utsdpm.models.Shift
+import com.tunjicus.utsdpm.services.MailTransport
+import com.tunjicus.utsdpm.services.ShiftProvider
+import com.tunjicus.utsdpm.services.TimeService
+import java.io.File
+import java.net.InetAddress
+import java.time.Clock
+import java.time.Instant
+import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
+import org.springframework.boot.SpringApplication
+import org.springframework.boot.test.context.TestConfiguration
+import org.springframework.context.ConfigurableApplicationContext
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Primary
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor
+import org.testcontainers.containers.PostgreSQLContainer
+import org.testcontainers.utility.MountableFile
+
+internal fun rejectOverrides(keys: Collection<String>) {
+  val reserved = listOf("spring", "server", "app", "postgres", "hibernate", "jakarta.persistence", "hikari")
+  val override = keys.firstOrNull { key ->
+    reserved.any { key.lowercase().replace('_', '.').startsWith("$it.") }
+  }
+  require(override == null) { "Refusing paired launch with external configuration: $override" }
+}
+
+internal data class Delivery(val to: String, val subject: String, val html: String)
+internal class Sink : CopyOnWriteArrayList<Delivery>()
+
+@TestConfiguration(proxyBeanMethods = false)
+internal class PairedConfig {
+  @Bean @Primary
+  fun pairedClock(): Clock = Clock.fixed(Instant.parse("2026-12-25T17:00:00Z"), TimeService.ZONE_ID)
+
+  @Bean @Primary
+  fun recordingTransport(sink: Sink) = MailTransport { to, subject, html ->
+    sink.add(Delivery(to, subject, html))
+  }
+
+  @Bean @Primary
+  fun pairedShifts() = object : ShiftProvider {
+    override fun getAssignedShifts() = (1..20).map { n ->
+      Shift("Y", "Ray", "Test", "12/25/2026", "12/25/2026", "8:00am", "11:00am",
+          "[EB$n] {Paired shift $n}", "14", "[EB$n]")
+    }
+  }
+}
+
+internal class PairedServer(private val port: Int = 8080) : AutoCloseable {
+  private class Pg : PostgreSQLContainer<Pg>("postgres:16-alpine")
+  private val pg = Pg().withDatabaseName("paired").withUsername("paired").withPassword(UUID.randomUUID().toString())
+  val mail = Sink()
+  lateinit var context: ConfigurableApplicationContext
+    private set
+  private lateinit var secret: String
+  private var closed = false
+
+  fun start() {
+    checkOverrides()
+    pg.start()
+    require(InetAddress.getByName(pg.host).isLoopbackAddress)
+    val root = "/docker-entrypoint-initdb.d"
+    pg.copyFileToContainer(MountableFile.forHostPath(File("db_scripts").absolutePath), root)
+    pg.copyFileToContainer(MountableFile.forClasspathResource("paired.sql"), "/tmp/paired.sql")
+    boot(reset = true)
+  }
+
+  private fun checkOverrides() {
+    rejectOverrides(System.getenv().keys + System.getProperties().stringPropertyNames())
+  }
+
+  private fun seed() {
+    val result = pg.execInContainer("psql", "-X", "-v", "ON_ERROR_STOP=1", "-U", pg.username, "-d", pg.databaseName,
+        "-c", "DROP SCHEMA public CASCADE; CREATE SCHEMA public;",
+        "-f", "/docker-entrypoint-initdb.d/init.sql", "-f", "/tmp/paired.sql")
+    check(result.exitCode == 0) { result.stderr }
+    mail.clear()
+  }
+
+  private fun boot(reset: Boolean) {
+    checkOverrides()
+    if (reset) secret = UUID.randomUUID().toString()
+    val pinned = mapOf(
+        "app.jwt.secret" to secret,
+        "spring.config.location" to "classpath:/paired.properties",
+        "spring.profiles.active" to "paired",
+        "spring.datasource.url" to pg.jdbcUrl,
+        "spring.datasource.username" to pg.username,
+        "spring.datasource.password" to pg.password,
+        "server.port" to port.toString())
+    val app = SpringApplication(UtsDpmBackendApplication::class.java, PairedConfig::class.java)
+    app.setDefaultProperties(pinned)
+    app.addInitializers({ ctx ->
+      val env = ctx.environment
+      require(env.activeProfiles.toList() == listOf("paired"))
+      require(pinned.all { (key, value) -> env.getProperty(key) == value })
+      require(env.getProperty("spring.jpa.hibernate.ddl-auto") == "validate")
+      require(env.getProperty("server.address") == "127.0.0.1")
+      require(env.getProperty("app.autogen-mock-enabled") == "true")
+      if (reset) seed()
+      ctx.beanFactory.registerSingleton("pairedSink", mail)
+    })
+    context = app.run()
+    ready()
+  }
+
+  fun ready() {
+    val jdbc = context.getBean(JdbcTemplate::class.java)
+    check(jdbc.queryForObject("SELECT version FROM redesign_schema", Int::class.java) == 1)
+    check(jdbc.queryForObject("SELECT version FROM paired_fixture", Int::class.java) == 1)
+  }
+
+  // All @Async calls share the single worker. A queued barrier waits for previously submitted mail.
+  fun drain() {
+    context.getBean(ThreadPoolTaskExecutor::class.java).submit(Runnable {}).get(30, TimeUnit.SECONDS)
+  }
+
+  fun restart(reset: Boolean = false) {
+    drain()
+    context.close()
+    boot(reset)
+  }
+
+  override fun close() {
+    if (closed) return
+    closed = true
+    try {
+      if (::context.isInitialized) context.close()
+    } finally {
+      pg.close()
+    }
+  }
+}

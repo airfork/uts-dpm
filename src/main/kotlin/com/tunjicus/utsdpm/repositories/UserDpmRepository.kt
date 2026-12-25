@@ -37,24 +37,9 @@ interface UserDpmRepository :
   @Query(
       value =
           """
-      select ud.user_dpm_id,
-       ud.create_id,
-       ud.user_id,
-       ud.block,
-       ud.date,
-       d.name,
-       d.dpm_id,
-       ud.points,
-       ud.notes,
-       ud.created_at,
-       ud.approved,
-       ud.location,
-       ud.start_time,
-       ud.end_time,
-       ud.ignored
+      select ud.*
       from user_dpms ud
-               inner join dpms d on d.dpm_id = ud.dpm_id
-               inner join users u on u.id = ud.user_id
+      join users u on u.id = ud.user_id
       where ud.approved is distinct from true
         and ud.ignored is distinct from true
         and u.managerid = :managerId

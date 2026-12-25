@@ -14,8 +14,14 @@ class AutoSubmission {
 
   @Column(name = "submitted", updatable = false)
   var submitted: ZonedDateTime = TimeService.getTodayZonedDateTime()
+}
 
-  companion object {
-    fun min() = AutoSubmission().apply { submitted = ZonedDateTime.now().minusYears(2000) }
-  }
+// Old binaries may prune auto_submissions. The migration retains every original timestamp.
+@Entity
+@org.hibernate.annotations.Immutable
+@Table(name = "autogen_markers")
+class AutogenMarker {
+  @Id @Column(name = "auto_submission_id") var id: Int? = null
+  @Column(name = "submitted") var submitted: ZonedDateTime? = null
+  @Column(name = "day") var day: java.time.LocalDate? = null
 }

@@ -43,6 +43,35 @@ class AutogenServiceTest() : BaseIntegrationTest() {
 
   @Test
   @Transactional
+  fun `a legacy marker never regenerates the submitted batch from current shifts`() {
+    val now = TimeService.getTodayZonedDateTime()
+    // Duplicate legacy timestamps and a later day must not mask today's reservation.
+    listOf(now, now, now.plusDays(1)).forEach { at ->
+      autoSubmissionRepository.save(AutoSubmission().apply { submitted = at })
+    }
+    entityManager.flush()
+    doReturn(emptyList<Shift>()).`when`(autogenService).getAssignedShifts()
+    val batch = autogenService.autogenDtos()
+    assertThat(batch.submitted).isNotNull()
+    assertThat(batch.dpms).isEmpty()
+    verify(autogenService, org.mockito.Mockito.never()).getAssignedShifts()
+    org.junit.jupiter.api.assertThrows<com.tunjicus.utsdpm.exceptions.AutoSubmitAlreadyCalledException> {
+      autogenService.autoSubmit()
+    }
+  }
+
+  @Test
+  @Transactional
+  fun `an empty feed cannot consume the service day`() {
+    doReturn(emptyList<Shift>()).`when`(autogenService).getAssignedShifts()
+    org.junit.jupiter.api.assertThrows<com.tunjicus.utsdpm.exceptions.AutogenException> {
+      autogenService.autoSubmit()
+    }
+    assertThat(autoSubmissionRepository.count()).isZero()
+  }
+
+  @Test
+  @Transactional
   fun `should only get active colors associated to active dpms`() {
     val activeColor1 = createColor("Active Color 1", "1")
     val activeColor2 = createColor("Active Color 2", "2")

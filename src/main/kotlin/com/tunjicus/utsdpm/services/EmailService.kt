@@ -10,23 +10,39 @@ import com.tunjicus.utsdpm.models.PointsBalanceEmail
 import com.tunjicus.utsdpm.models.ResetEmail
 import com.tunjicus.utsdpm.models.WelcomeEmail
 import freemarker.template.Configuration
+import org.springframework.context.annotation.Lazy
 import org.springframework.core.env.Environment
 import org.springframework.scheduling.annotation.Async
 import org.springframework.stereotype.Service
 import org.springframework.ui.freemarker.FreeMarkerTemplateUtils
 import java.util.concurrent.CompletableFuture
 
+fun interface MailTransport {
+  fun send(to: String, subject: String, html: String)
+}
+
+@Lazy
+@Service
+class MailgunTransport(
+    appProperties: AppProperties,
+    private val emailProperties: EmailProperties,
+) : MailTransport {
+  private val mailgunClient: MailgunMessagesApi =
+      MailgunClient.config(appProperties.mailgunKey).createApi(MailgunMessagesApi::class.java)
+
+  override fun send(to: String, subject: String, html: String) {
+    val message = Message.builder().from(emailProperties.from).to(to).subject(subject).html(html).build()
+    mailgunClient.sendMessage(emailProperties.domain, message)
+  }
+}
+
 @Service
 class EmailService(
     private val fmConfiguration: Configuration,
     private val environment: Environment,
     private val emailProperties: EmailProperties,
-    appProperties: AppProperties,
+    private val transport: MailTransport,
 ) {
-
-  private val mailgunClient: MailgunMessagesApi =
-      MailgunClient.config(appProperties.mailgunKey).createApi(MailgunMessagesApi::class.java)
-
   @Async
   fun sendPointsEmail(to: String, model: PointsBalanceEmail): CompletableFuture<Void> =
       sendEmail(to, generatePointsBalanceEmail(model), "DPM Points Balance")
@@ -51,14 +67,7 @@ class EmailService(
           to
         }
 
-    val message =
-        Message.builder()
-            .from(emailProperties.from)
-            .to(recipient)
-            .subject(subject)
-            .html(html)
-            .build()
-    mailgunClient.sendMessage(emailProperties.domain, message)
+    transport.send(recipient, subject, html)
     return CompletableFuture.completedFuture(null)
   }
 

@@ -1,0 +1,54 @@
+-- Existing installs: pause writes, run psql -X -f db_scripts/migrations/upgrade.sql
+-- and review the reported days. Only after reconciling every ambiguous day,
+-- rerun with -v acknowledge_legacy_days=on. Add -v rehearsal_rollback=on
+-- for a dry run. Do not run the seed scripts against a populated database.
+\set ON_ERROR_STOP on
+\if :{?acknowledge_legacy_days}
+\else
+  \set acknowledge_legacy_days off
+\endif
+\if :{?rehearsal_rollback}
+\else
+  \set rehearsal_rollback off
+\endif
+
+-- A waiting installer needs a fresh snapshot after the advisory lock.
+BEGIN ISOLATION LEVEL READ COMMITTED;
+SET LOCAL search_path = public;
+SET LOCAL client_min_messages = notice;
+SET LOCAL DateStyle = 'ISO, MDY';
+SELECT pg_advisory_xact_lock(117, 1);
+CREATE TABLE IF NOT EXISTS redesign_schema (version integer PRIMARY KEY);
+DO $$
+BEGIN
+    IF EXISTS (SELECT FROM redesign_schema WHERE version <> 1) THEN
+        RAISE EXCEPTION 'Unsupported redesign_schema version';
+    END IF;
+END $$;
+
+SELECT NOT EXISTS (SELECT FROM redesign_schema WHERE version = 1) AS install_v1,
+       :'rehearsal_rollback'::boolean AS rollback_requested \gset
+\if :install_v1
+  \ir 001-days.sql
+  \ir 002-revisions.sql
+  \ir actions.sql
+  INSERT INTO redesign_schema VALUES (1);
+\endif
+
+-- A rerun must never silently accept an unreserved legacy write.
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT auto_submission_id, submitted FROM auto_submissions
+        EXCEPT
+        SELECT auto_submission_id, submitted FROM autogen_markers
+    ) THEN
+        RAISE EXCEPTION 'Legacy AutoGen markers disagree with the preserved history';
+    END IF;
+END $$;
+
+\if :rollback_requested
+  ROLLBACK;
+\else
+  COMMIT;
+\endif

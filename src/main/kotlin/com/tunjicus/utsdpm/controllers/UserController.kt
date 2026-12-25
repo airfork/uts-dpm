@@ -29,7 +29,7 @@ import org.springframework.web.bind.annotation.*
 class UserController(private val userService: UserService) {
 
   @Operation(
-    summary = "Gets the names of all the users",
+    summary = "List DPM recipients and distinguish duplicate names by account ID",
     responses =
       [
         ApiResponse(
@@ -42,8 +42,10 @@ class UserController(private val userService: UserService) {
           responseCode = "401",
           description = "Unauthorized, need to login",
           content = [Content(schema = Schema(implementation = SecurityExceptionResponse::class))]
-        )]
+        ),
+        ApiResponse(responseCode = "403", description = "Requires permission to enter DPMs")]
   )
+  @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER', 'SUPERVISOR', 'ANALYST')")
   @GetMapping("/names")
   fun getAllUserNames(): Collection<UsernameDto> = userService.getAllUserNames()
 

@@ -6,12 +6,14 @@ import com.tunjicus.utsdpm.dtos.*
 import com.tunjicus.utsdpm.entities.Dpm
 import com.tunjicus.utsdpm.entities.DpmGroup
 import com.tunjicus.utsdpm.entities.DpmOrder
+import com.tunjicus.utsdpm.exceptions.DpmNotFoundException
 import com.tunjicus.utsdpm.exceptions.InvalidDpmGroupUpdateException
 import com.tunjicus.utsdpm.models.DpmGroupOrder
 import com.tunjicus.utsdpm.repositories.DpmGroupRepository
 import com.tunjicus.utsdpm.repositories.DpmOrderRepository
 import com.tunjicus.utsdpm.repositories.DpmRepository
 import com.tunjicus.utsdpm.repositories.W2WColorRepository
+import jakarta.persistence.EntityManager
 import jakarta.transaction.Transactional
 import org.springframework.stereotype.Service
 
@@ -21,24 +23,50 @@ class DpmService(
     private val dpmRepository: DpmRepository,
     private val dpmOrderRepository: DpmOrderRepository,
     private val w2wColorRepository: W2WColorRepository,
-    private val objectMapper: ObjectMapper
+    private val objectMapper: ObjectMapper,
+    private val entityManager: EntityManager
 ) {
+  @Transactional
   fun getDpmGroupList(): List<GetDpmGroupDto> {
     val dpmGroups = dpmGroupRepository.findAllByActiveTrue()
-    val order = dpmOrderRepository.findTopByOrderByUpdatedAtDesc()
-    if (order == null) return dpmGroups.map { createUnorderedDpmGroupDto(it) }
+    val order = dpmOrderRepository.findTopByOrderByUpdatedAtDesc()?.dpmOrder
+    val groupOrder =
+        order
+            ?.let { objectMapper.readValue(it, object : TypeReference<List<DpmGroupOrder>>() {}) }
+            .orEmpty()
+            .associate { it.group to it.dpms }
 
-    val typeReference = object : TypeReference<List<DpmGroupOrder>>() {}
-    val groupOrder = objectMapper.readValue(order.dpmOrder!!, typeReference)
-    val outputOrder = mutableListOf<GetDpmGroupDto>()
-
-    for (groupInfo in groupOrder) {
-      val group = dpmGroups.find { it.id == groupInfo.group }
-      if (group == null || group.dpms == null || group.dpms!!.isEmpty()) continue
-      outputOrder.add(createDpmGroupDto(group, groupOrder.find { it.group == group.id }))
+    return inSavedOrder(dpmGroups, groupOrder.keys) { it.id!! }.map { group ->
+      val active = group.dpms.orEmpty().filter { it.active }
+      val types = inSavedOrder(active, groupOrder[group.id].orEmpty()) { it.id!! }
+      GetDpmGroupDto(
+          group.groupName, types.map(GetDpmTypeDto::from), group.id!!, group.active, group.revision)
     }
+  }
 
-    return outputOrder
+  // Ignore missing/retired IDs and append active rows absent from a legacy order.
+  private fun <T> inSavedOrder(rows: List<T>, order: Collection<Int>, id: (T) -> Int): List<T> {
+    val remaining = rows.associateByTo(linkedMapOf(), id)
+    return order.mapNotNull { remaining.remove(it) } + remaining.values
+  }
+
+  // Keep the group and type stable until the caller commits the event.
+  @Transactional(Transactional.TxType.MANDATORY)
+  fun lockSelection(request: PostDpmDto): Dpm {
+    val typeId = requireNotNull(request.type)
+    fun unavailable(): Nothing = throw DpmNotFoundException(typeId)
+    val legacy =
+        request.groupId == null && request.groupRevision == null && request.typeRevision == null
+    val groupId = if (legacy) dpmRepository.findGroupId(typeId) else request.groupId
+    if (groupId == null) unavailable()
+
+    val groupRevision = dpmGroupRepository.lockActiveRevision(groupId) ?: unavailable()
+    val typeRevision = dpmRepository.lockActiveRevision(typeId, groupId) ?: unavailable()
+    if (!legacy && (request.groupRevision != groupRevision || request.typeRevision != typeRevision)) {
+      unavailable()
+    }
+    // An earlier lookup in this persistence context may predate the locked points.
+    return dpmRepository.getReferenceById(typeId).also { entityManager.refresh(it) }
   }
 
   @Transactional
@@ -49,6 +77,9 @@ class DpmService(
 
     val existingGroups = dpmGroupRepository.findAllByActiveTrue()
     val existingDpms = dpmRepository.findAllByActiveTrue()
+
+    val candidates = existingDpms.groupBy { it.dpmName to it.points }
+    val uses = newGroups.flatMap { it.dpms }.groupingBy { it.dpmType to it.points }.eachCount()
 
     val activeGroups = mutableListOf<DpmGroup>()
     val activeDpms = mutableListOf<Dpm>()
@@ -74,7 +105,16 @@ class DpmService(
               "DPM names must be unique inside of their group; '${dpmInfo.dpmType}' was given twice.")
         }
 
-        val foundDpm = findOrCreateNewDpm(dpmInfo, existingDpms)
+        val key = dpmInfo.dpmType to dpmInfo.points
+        val matches = candidates[key].orEmpty()
+        // Only a unique source and destination can represent an unambiguous legacy move.
+        val foundDpm =
+            matches.firstOrNull { it.dpmGroup == group }
+                ?: matches.singleOrNull()?.takeIf { uses[key] == 1 }
+                ?: Dpm().apply {
+                  dpmName = dpmInfo.dpmType
+                  points = dpmInfo.points
+                }
         if (dpmInfo.colorId != null) {
           val color =
               w2wColorRepository.findById(dpmInfo.colorId).orElseThrow {
@@ -125,34 +165,9 @@ class DpmService(
     dpmOrderRepository.save(dpmOrder)
   }
 
-  private fun findOrCreateNewDpm(dpm: PutDpmTypeDto, existingDpms: List<Dpm>): Dpm {
-    val existingDpm = existingDpms.find { it.dpmName == dpm.dpmType && it.points == dpm.points }
-    if (existingDpm != null) return existingDpm
-    return Dpm().apply {
-      this.dpmName = dpm.dpmType
-      this.points = dpm.points
-    }
-  }
-
   private fun findOrCreateNewGroup(groupName: String, existingGroups: List<DpmGroup>): DpmGroup {
     val existingGroup = existingGroups.find { it.groupName == groupName }
     if (existingGroup != null) return existingGroup
     return dpmGroupRepository.save(DpmGroup().apply { this.groupName = groupName })
   }
-
-  private fun createDpmGroupDto(group: DpmGroup, order: DpmGroupOrder?): GetDpmGroupDto {
-    if (order == null || group.dpms == null) return createUnorderedDpmGroupDto(group)
-    val orderList = mutableListOf<GetDpmTypeDto>()
-    val activeDpms = group.dpms!!.filter { it.active }
-
-    for (id in order.dpms) {
-      val dpm = activeDpms.find { it.id == id } ?: continue
-      orderList.add(GetDpmTypeDto.from(dpm))
-    }
-
-    return GetDpmGroupDto(group.groupName, orderList)
-  }
-
-  private fun createUnorderedDpmGroupDto(group: DpmGroup) =
-      GetDpmGroupDto(group.groupName, group.dpms?.map { GetDpmTypeDto.from(it) } ?: emptyList())
 }

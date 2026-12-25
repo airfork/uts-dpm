@@ -32,13 +32,13 @@ class AutogenConfig(
   }
 
   @Bean
-  fun shiftProvider(): ShiftProvider {
+  fun shiftProvider(clock: java.time.Clock): ShiftProvider {
     return if (appProperties.autogenMockEnabled) {
       LOGGER.info("Creating MockShiftProvider - autogen mock mode enabled")
-      MockShiftProvider(userRepository, w2wColorRepository)
+      MockShiftProvider(userRepository, w2wColorRepository, clock)
     } else {
       LOGGER.info("Creating RealShiftProvider - using When2Work API")
-      RealShiftProvider(appProperties, objectMapper)
+      RealShiftProvider(appProperties, objectMapper, clock)
     }
   }
 

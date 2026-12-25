@@ -31,11 +31,7 @@ class LegacySqlBaselineTest {
       }
 
       val root = "/docker-entrypoint-initdb.d"
-      assertThat(pg.execInContainer("mkdir", "-p", "$root/scripts").exitCode).isZero()
-      copy(source.resolve("init.sql"), "$root/init.sql")
-      source.resolve("scripts").listFiles().orEmpty().filter { it.extension == "sql" }.forEach {
-        copy(it, "$root/scripts/${it.name}")
-      }
+      copy(source, root)
       psql("-f", "$root/init.sql")
       assertThat(psql("-c", "SELECT count(*) > 0 FROM dpm_order")).isEqualTo("t")
       if (!legacy) return

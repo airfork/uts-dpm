@@ -4,18 +4,26 @@ import com.tunjicus.utsdpm.BaseIntegrationTest
 import com.tunjicus.utsdpm.auth.IAuthenticationFacade
 import com.tunjicus.utsdpm.dtos.ChangePasswordDto
 import com.tunjicus.utsdpm.dtos.LoginDto
+import com.tunjicus.utsdpm.entities.User
 import com.tunjicus.utsdpm.enums.RoleName
 import com.tunjicus.utsdpm.exceptions.PasswordChangeException
 import com.tunjicus.utsdpm.exceptions.UserAuthFailedException
 import com.tunjicus.utsdpm.security.JwtProvider
+import com.tunjicus.utsdpm.security.UserPrincipal
 import jakarta.transaction.Transactional
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionDefinition
+import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.security.authentication.AuthenticationManager
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken
 import org.springframework.security.core.authority.SimpleGrantedAuthority
@@ -26,10 +34,109 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean
 class AuthServiceTest : BaseIntegrationTest() {
   @Autowired private lateinit var authService: AuthService
 
+  @Autowired private lateinit var txManager: PlatformTransactionManager
+  @Autowired private lateinit var db: JdbcTemplate
+
   @MockitoBean private lateinit var authenticationManager: AuthenticationManager
   @MockitoBean private lateinit var jwtProvider: JwtProvider
   @MockitoBean private lateinit var authenticationFacade: IAuthenticationFacade
   @MockitoBean private lateinit var passwordEncoder: PasswordEncoder
+
+  private fun authenticate(user: User) {
+    val principal = UserPrincipal.fromUser(user)
+    val auth = UsernamePasswordAuthenticationToken(principal, null, principal.authorities)
+    `when`(authenticationFacade.getAuthentication()).thenReturn(auth)
+  }
+
+  private fun withCommittedDriver(test: (Int, TransactionTemplate) -> Unit) {
+    val tx = TransactionTemplate(txManager).apply {
+      propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW
+    }
+    val id = tx.execute {
+      userRepository.save(User().apply {
+        firstname = "Pat"
+        lastname = "Driver"
+        username = "race@example.org"
+        password = "original"
+        fullTime = false
+        points = 0
+      }).id!!
+    }!!
+    try {
+      test(id, tx)
+    } finally {
+      userRepository.deleteById(id)
+    }
+  }
+
+  @Test
+  fun `an unrelated stale save cannot re-enable an account disabled on a second connection`() {
+    withCommittedDriver { id, tx ->
+      tx.executeWithoutResult {
+        val user = userRepository.findById(id).get()
+        assertThat(user.enabled).isTrue()
+        tx.executeWithoutResult {
+          assertThat(db.update("update users set enabled=false where id=?", id)).isOne()
+        }
+        user.points = 8
+        userRepository.save(user)
+      }
+      val persisted = userRepository.findById(id).get()
+      assertThat(persisted.points).isEqualTo(8)
+      assertThat(persisted.enabled).isFalse()
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = [true, false])
+  fun `password setup rejects disable or revision change after credential verification`(disable: Boolean) {
+    withCommittedDriver { id, tx ->
+      val request = ChangePasswordDto().apply {
+        currentPassword = "original"
+        newPassword = "newPassword"
+        confirmPassword = newPassword
+      }
+      `when`(passwordEncoder.matches("original", "original")).thenReturn(true)
+      `when`(passwordEncoder.encode("newPassword")).thenAnswer {
+        // Hibernate create-drop has no revision trigger, so exercise each guard separately.
+        tx.executeWithoutResult {
+          val update = if (disable) "enabled=false" else "revision=revision+1"
+          assertThat(db.update("update users set $update where id=?", id)).isOne()
+        }
+        "newHash"
+      }
+      assertThrows<UsernameNotFoundException> {
+        tx.executeWithoutResult {
+          authenticate(userRepository.findById(id).get())
+          authService.changePassword(request)
+        }
+      }
+      val persisted = userRepository.findById(id).get()
+      assertThat(persisted.enabled).isEqualTo(!disable)
+      assertThat(persisted.password).isEqualTo("original")
+      assertThat(persisted.changed).isFalse()
+    }
+  }
+
+  @Test
+  @Transactional
+  fun `current account cannot be resolved from a username alone`() {
+    val user = createUser("Test", "User", "test@example.org", createRole(RoleName.ADMIN))
+    val auth = UsernamePasswordAuthenticationToken(user.username!!, null, emptyList())
+    `when`(authenticationFacade.getAuthentication()).thenReturn(auth)
+    assertThrows<UsernameNotFoundException> { authService.getCurrentUser() }
+  }
+
+  @Test
+  @Transactional
+  fun `current account rechecks authority after authentication`() {
+    val user = createUser("Test", "User", "test@example.org", createRole(RoleName.ADMIN))
+    authenticate(user)
+    user.role = null
+    entityManager.flush()
+    entityManager.clear()
+    assertThrows<UsernameNotFoundException> { authService.getCurrentUser() }
+  }
 
   @Test
   @Transactional
@@ -63,10 +170,8 @@ class AuthServiceTest : BaseIntegrationTest() {
   @Transactional
   fun `should return user on getCurrentUser with valid authentication`() {
     val role = createRole(RoleName.ADMIN)
-    createUser("Test", "User", "testuser@test.com", role)
-    val mockAuth = UsernamePasswordAuthenticationToken("testuser@test.com", null)
-
-    `when`(authenticationFacade.getAuthentication()).thenReturn(mockAuth)
+    val user = createUser("Test", "User", "testuser@test.com", role)
+    authenticate(user)
 
     val result = authService.getCurrentUser()
 
@@ -86,10 +191,8 @@ class AuthServiceTest : BaseIntegrationTest() {
   @Transactional
   fun `should return ChangeRequiredDto with required=true when user changed=false`() {
     val role = createRole(RoleName.ADMIN)
-    createUser("Test", "User", "testuser@test.com", role, changed = false)
-    val mockAuth = UsernamePasswordAuthenticationToken("testuser@test.com", null)
-
-    `when`(authenticationFacade.getAuthentication()).thenReturn(mockAuth)
+    val user = createUser("Test", "User", "testuser@test.com", role, changed = false)
+    authenticate(user)
 
     val result = authService.changeRequired()
 
@@ -100,10 +203,8 @@ class AuthServiceTest : BaseIntegrationTest() {
   @Transactional
   fun `should return ChangeRequiredDto with required=false when user changed=true`() {
     val role = createRole(RoleName.ADMIN)
-    createUser("Test", "User", "testuser2@test.com", role, changed = true)
-    val mockAuth = UsernamePasswordAuthenticationToken("testuser2@test.com", null)
-
-    `when`(authenticationFacade.getAuthentication()).thenReturn(mockAuth)
+    val user = createUser("Test", "User", "testuser2@test.com", role, changed = true)
+    authenticate(user)
 
     val result = authService.changeRequired()
 
@@ -115,9 +216,7 @@ class AuthServiceTest : BaseIntegrationTest() {
   fun `should update password and set changed=true on successful password change`() {
     val role = createRole(RoleName.ADMIN)
     val user = createUser("Test", "User", "testuser3@test.com", role, changed = false)
-    val mockAuth = UsernamePasswordAuthenticationToken("testuser3@test.com", null)
-
-    `when`(authenticationFacade.getAuthentication()).thenReturn(mockAuth)
+    authenticate(user)
     `when`(passwordEncoder.matches("currentPass", "password")).thenReturn(true)
     `when`(passwordEncoder.encode("newPass123")).thenReturn("encodedNewPass")
 
@@ -140,12 +239,10 @@ class AuthServiceTest : BaseIntegrationTest() {
 
   @Test
   @Transactional
-  fun `should throw UserAuthFailedException when current password is wrong`() {
+  fun `should throw PasswordChangeException when current password is wrong`() {
     val role = createRole(RoleName.ADMIN)
-    createUser("Test", "User", "testuser4@test.com", role, changed = false)
-    val mockAuth = UsernamePasswordAuthenticationToken("testuser4@test.com", null)
-
-    `when`(authenticationFacade.getAuthentication()).thenReturn(mockAuth)
+    val user = createUser("Test", "User", "testuser4@test.com", role, changed = false)
+    authenticate(user)
     `when`(passwordEncoder.matches("wrongPass", "password")).thenReturn(false)
 
     val changePasswordDto =
@@ -155,17 +252,15 @@ class AuthServiceTest : BaseIntegrationTest() {
           confirmPassword = "newPass123"
         }
 
-    assertThrows<UserAuthFailedException> { authService.changePassword(changePasswordDto) }
+    assertThrows<PasswordChangeException> { authService.changePassword(changePasswordDto) }
   }
 
   @Test
   @Transactional
   fun `should throw PasswordChangeException when new and confirm passwords do not match`() {
     val role = createRole(RoleName.ADMIN)
-    createUser("Test", "User", "testuser5@test.com", role, changed = false)
-    val mockAuth = UsernamePasswordAuthenticationToken("testuser5@test.com", null)
-
-    `when`(authenticationFacade.getAuthentication()).thenReturn(mockAuth)
+    val user = createUser("Test", "User", "testuser5@test.com", role, changed = false)
+    authenticate(user)
     `when`(passwordEncoder.matches("currentPass", "password")).thenReturn(true)
 
     val changePasswordDto =
@@ -182,10 +277,8 @@ class AuthServiceTest : BaseIntegrationTest() {
   @Transactional
   fun `should throw PasswordChangeException when new password matches current password`() {
     val role = createRole(RoleName.ADMIN)
-    createUser("Test", "User", "testuser6@test.com", role, changed = false)
-    val mockAuth = UsernamePasswordAuthenticationToken("testuser6@test.com", null)
-
-    `when`(authenticationFacade.getAuthentication()).thenReturn(mockAuth)
+    val user = createUser("Test", "User", "testuser6@test.com", role, changed = false)
+    authenticate(user)
     `when`(passwordEncoder.matches("currentPass", "password")).thenReturn(true)
 
     val changePasswordDto =
@@ -202,10 +295,8 @@ class AuthServiceTest : BaseIntegrationTest() {
   @Transactional
   fun `should throw PasswordChangeException when user changed=true`() {
     val role = createRole(RoleName.ADMIN)
-    createUser("Test", "User", "testuser7@test.com", role, changed = true)
-    val mockAuth = UsernamePasswordAuthenticationToken("testuser7@test.com", null)
-
-    `when`(authenticationFacade.getAuthentication()).thenReturn(mockAuth)
+    val user = createUser("Test", "User", "testuser7@test.com", role, changed = true)
+    authenticate(user)
 
     val changePasswordDto =
         ChangePasswordDto().apply {

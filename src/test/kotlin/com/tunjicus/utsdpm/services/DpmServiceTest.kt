@@ -22,6 +22,51 @@ class DpmServiceTest() : BaseIntegrationTest() {
   @Autowired lateinit var dpmService: DpmService
   @Autowired lateinit var dpmOrderRepository: DpmOrderRepository
 
+  @Test
+  @Transactional
+  fun `identical signed types retain separate identities across reordered saves`() {
+    val common = PutDpmTypeDto("Coverage", -7)
+    val other = PutDpmTypeDto("Late", 9)
+    val first = PutDpmGroupDto("Day", listOf(other, common))
+    val second = PutDpmGroupDto("Night", listOf(common))
+    dpmService.updateDpms(listOf(first, second))
+    entityManager.flush()
+    entityManager.clear()
+    val before = dpmService.getDpmGroupList()
+    val day = before[0].dpms.last()
+    val night = before[1].dpms.single()
+    assertThat(day.id).isNotEqualTo(night.id)
+
+    dpmService.updateDpms(listOf(second, first.copy(dpms = listOf(common, other))))
+    entityManager.flush()
+    entityManager.clear()
+    val reordered = dpmService.getDpmGroupList()
+    assertThat(reordered.map { it.groupName }).containsExactly("Night", "Day")
+    assertThat(reordered[0].dpms).containsExactly(night)
+    assertThat(reordered[1].dpms).containsExactly(day, before[0].dpms.first())
+  }
+
+  @Test
+  @Transactional
+  fun `catalog without saved order hides retired types and exposes persisted selection fields`() {
+    val group = createGroup("Day")
+    val active = createDpm("Coverage", -7, group)
+    createDpm("Retired", 2, group).active = false
+    entityManager.flush()
+    entityManager.clear()
+
+    val catalog = dpmService.getDpmGroupList().single()
+    assertThat(catalog.dpms.map { it.id }).containsExactly(active.id)
+    val json = objectMapper.readTree(objectMapper.writeValueAsString(catalog))
+    assertThat(json.required("id").intValue()).isEqualTo(group.id)
+    assertThat(json.required("active").booleanValue()).isTrue()
+    assertThat(json.required("revision").longValue()).isZero()
+    val type = json["dpms"][0]
+    assertThat(type.required("points").intValue()).isEqualTo(-7)
+    assertThat(type.required("active").booleanValue()).isTrue()
+    assertThat(type.required("revision").longValue()).isZero()
+  }
+
   @AfterEach
   @Transactional
   fun cleanUp() {

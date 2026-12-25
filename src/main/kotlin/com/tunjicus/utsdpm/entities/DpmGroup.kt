@@ -2,6 +2,9 @@ package com.tunjicus.utsdpm.entities
 
 import com.tunjicus.utsdpm.services.TimeService
 import jakarta.persistence.*
+import org.hibernate.annotations.ColumnDefault
+import org.hibernate.annotations.Generated
+import org.hibernate.generator.EventType
 import org.hibernate.proxy.HibernateProxy
 import java.time.ZonedDateTime
 
@@ -14,6 +17,12 @@ class DpmGroup {
   var id: Int? = null
 
   @Column(name = "group_name", nullable = false, length = 500) lateinit var groupName: String
+
+  @Generated(event = [EventType.INSERT, EventType.UPDATE])
+  @ColumnDefault("0")
+  @Column(nullable = false)
+  var revision: Long = 0
+    protected set
 
   @Column(name = "active", nullable = false) var active: Boolean = true
 

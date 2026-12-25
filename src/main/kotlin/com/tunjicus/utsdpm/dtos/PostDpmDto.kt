@@ -30,7 +30,10 @@ data class PostDpmDto(
         regexp = "^(?:[01][0-9]|2[0-3])[0-5][0-9](?::[0-5][0-9])?$",
         message = "endTime is not valid, expected HHmm")
     val endTime: String?,
-    val notes: String?
+    val notes: String?,
+    val groupId: Int? = null,
+    val groupRevision: Long? = null,
+    val typeRevision: Long? = null
 ) {
   fun toDpm(): UserDpm {
     val userDpm = UserDpm()

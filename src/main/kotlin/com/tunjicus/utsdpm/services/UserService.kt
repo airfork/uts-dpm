@@ -31,13 +31,13 @@ class UserService(
 ) {
 
   fun getAllUserNames(): Collection<UsernameDto> {
-    val generateName =
-      fun(first: String?, last: String?): String {
-        return ((first ?: "") + " " + (last ?: "")).trim()
-      }
-
-    return userRepository.findAllSorted().map {
-      UsernameDto(it.id ?: -1, generateName(it.firstname, it.lastname))
+    val users = userRepository.findAllSorted()
+    val counts = users.groupingBy { it.displayName().lowercase() }.eachCount()
+    return users.map { user ->
+      val name = user.displayName()
+      val id = requireNotNull(user.id)
+      val label = if (counts.getValue(name.lowercase()) > 1) "Account #$id" else null
+      UsernameDto(id, name, label)
     }
   }
 

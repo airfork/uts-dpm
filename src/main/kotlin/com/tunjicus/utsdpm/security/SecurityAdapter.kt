@@ -1,5 +1,6 @@
 package com.tunjicus.utsdpm.security
 
+import com.tunjicus.utsdpm.repositories.UserRepository
 import jakarta.servlet.http.HttpServletResponse
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -24,24 +25,27 @@ class SecurityAdapter(private val userDetailsService: UserDetailsService) {
   companion object {
     private val NO_AUTH_LIST =
         arrayOf(
-            "/api/auth/login**",
             "/v3/api-docs/**",
             "/swagger-ui/**",
         )
   }
 
-  @Bean fun jwtAuthenticationFilter(): JwtAuthenticationFilter = JwtAuthenticationFilter()
+  @Bean
+  fun jwtAuthenticationFilter(jwtProvider: JwtProvider, userRepository: UserRepository) =
+    JwtAuthenticationFilter(jwtProvider, userRepository)
 
   @Bean fun passwordEncoder(): PasswordEncoder = BCryptPasswordEncoder()
 
   @Bean
-  fun filterChain(http: HttpSecurity): SecurityFilterChain {
+  fun filterChain(http: HttpSecurity, jwtAuthenticationFilter: JwtAuthenticationFilter): SecurityFilterChain {
     http
         .cors { it.configure(http) }
         .headers { headers -> headers.frameOptions { frameOptions -> frameOptions.sameOrigin() } }
         .csrf { it.disable() }
         .authorizeHttpRequests { authorize ->
           authorize
+              .requestMatchers(HttpMethod.POST, "/api/auth/login")
+              .permitAll()
               .requestMatchers(*NO_AUTH_LIST)
               .permitAll()
               .requestMatchers(HttpMethod.OPTIONS, "/**")
@@ -50,16 +54,20 @@ class SecurityAdapter(private val userDetailsService: UserDetailsService) {
               .authenticated()
         }
         .exceptionHandling { exceptionHandling ->
-          exceptionHandling.authenticationEntryPoint { _, response, authException ->
-            response.sendError(
-                HttpServletResponse.SC_UNAUTHORIZED, "UNAUTHORIZED : " + authException.message)
+          // sendError redispatches through /error and can turn a role denial into a
+          // second authentication challenge. Keep the two outcomes distinct on the wire.
+          exceptionHandling.authenticationEntryPoint { _, response, _ ->
+            response.status = HttpServletResponse.SC_UNAUTHORIZED
+          }
+          exceptionHandling.accessDeniedHandler { _, response, _ ->
+            response.status = HttpServletResponse.SC_FORBIDDEN
           }
         }
         .sessionManagement { sessionManagement ->
           sessionManagement.sessionCreationPolicy(SessionCreationPolicy.STATELESS)
         }
         .addFilterBefore(
-            jwtAuthenticationFilter(), UsernamePasswordAuthenticationFilter::class.java)
+            jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter::class.java)
 
     return http.build()
   }

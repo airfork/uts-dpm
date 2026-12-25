@@ -1,10 +1,12 @@
 package com.tunjicus.utsdpm.repositories
 
 import com.tunjicus.utsdpm.entities.User
+import org.springframework.data.jpa.repository.EntityGraph
 import org.springframework.data.jpa.repository.Modifying
 import org.springframework.data.jpa.repository.Query
 import org.springframework.data.repository.CrudRepository
 import org.springframework.data.repository.query.Param
+import org.springframework.transaction.annotation.Transactional
 
 interface UserRepository : CrudRepository<User, Int> {
   @Query(
@@ -25,9 +27,25 @@ interface UserRepository : CrudRepository<User, Int> {
   )
   fun findAllManagers(): Collection<String>
 
+  @EntityGraph(attributePaths = ["role"])
+  fun findByIdAndEnabledTrue(id: Int): User?
+
   fun findByUsername(username: String): User?
 
   fun existsByUsername(username: String): Boolean
+
+  // Verify the exact account state used to check the old password at the write boundary.
+  @Transactional
+  @Modifying(flushAutomatically = true, clearAutomatically = true)
+  @Query(
+    value = """
+      UPDATE users SET password = :newHash, changed = true
+      WHERE id = :id AND enabled AND revision = :revision
+        AND changed IS NOT TRUE AND password = :oldHash
+    """,
+    nativeQuery = true
+  )
+  fun completePasswordSetup(id: Int, revision: Long, oldHash: String, newHash: String): Int
 
   @Modifying
   @Query("UPDATE User u SET u.points=0 WHERE u.fullTime=false")

@@ -1,0 +1,239 @@
+package com.tunjicus.utsdpm
+
+import java.io.File
+import java.sql.DriverManager
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
+import org.assertj.core.api.Assertions.assertThat
+import org.awaitility.Awaitility.await
+import org.junit.jupiter.api.Test
+import org.testcontainers.DockerClientFactory
+import org.testcontainers.containers.PostgreSQLContainer
+import org.testcontainers.utility.MountableFile
+
+class RedesignMigrationTest {
+  private class Pg : PostgreSQLContainer<Pg>("postgres:16-alpine") {
+    val root = "/docker-entrypoint-initdb.d"
+    val upgrade = "$root/migrations/upgrade.sql"
+
+    fun copy(source: String, destination: String = root) {
+      copyFileToContainer(MountableFile.forHostPath(File(source).absolutePath), destination)
+    }
+
+    fun psql(vararg args: String) =
+        execInContainer("psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1",
+            "-U", username, "-d", databaseName, *args)
+
+    fun runSql(vararg args: String): String {
+      val result = psql(*args)
+      assertThat(result.exitCode).withFailMessage("%s", result.stderr).isZero()
+      return result.stdout.trim()
+    }
+
+    fun sql(query: String) = runSql("-c", query)
+
+    fun legacy() {
+      copy("src/test/resources/legacy/35e9444/db_scripts")
+      runSql("-f", "$root/init.sql")
+      copy("src/test/resources/legacy/records.sql", "/tmp/records.sql")
+      runSql("-f", "/tmp/records.sql")
+      copy("db_scripts/migrations", "$root/migrations")
+    }
+
+    fun migrate(vararg options: String) =
+        runSql("-v", "acknowledge_legacy_days=on", *options, "-f", upgrade)
+
+    fun schema(): List<String> {
+      val dump = execInContainer("pg_dump", "-s", "-U", username, databaseName)
+      assertThat(dump.exitCode).withFailMessage("%s", dump.stderr).isZero()
+      // pg_dump randomizes its psql restrict key on each invocation.
+      return dump.stdout.lines().filterNot { it.startsWith("\\restrict ") || it.startsWith("\\unrestrict ") }
+    }
+
+    fun legacyFacts(): String {
+      val tables = listOf("users", "user_roles", "roles", "dpms", "dpm_groups", "w2w_colors",
+          "dpm_order", "user_dpms", "auto_submissions")
+      return sql(tables.joinToString(" UNION ALL ", postfix = " ORDER BY 1, 2") {
+        """
+          SELECT '$it', to_jsonb(t) - ARRAY['revision','enabled','address_revision','source',
+            'author_id','author_name','original_suggestion','disposition'] FROM $it t
+        """.trimIndent()
+      })
+    }
+
+    fun restartDatabase() {
+      DockerClientFactory.instance().client().restartContainerCmd(containerId).exec()
+      await().until { execInContainer("pg_isready", "-U", username).exitCode == 0 }
+    }
+  }
+
+  @Test
+  fun cleanAndPopulatedInstallsConverge() {
+    val clean = Pg().use { pg ->
+      pg.start()
+      pg.copy("db_scripts")
+      pg.runSql("-f", "${pg.root}/init.sql")
+      assertThat(pg.sql("SELECT to_regclass('redesign_schema')")).isEqualTo("redesign_schema")
+      assertThat(pg.sql("SELECT version FROM redesign_schema")).isEqualTo("1")
+      val before = pg.legacyFacts()
+      assertThat(pg.psql("-v", "ON_ERROR_STOP=0", "-f", "${pg.root}/init.sql").exitCode).isNotZero()
+      assertThat(pg.legacyFacts()).isEqualTo(before)
+      pg.schema()
+    }
+    Pg().use { pg ->
+      pg.start()
+      pg.legacy()
+      val before = pg.legacyFacts()
+      val legacy = pg.schema()
+      val preflight = pg.psql("-f", pg.upgrade)
+      assertThat(preflight.exitCode).isNotZero()
+      assertThat(preflight.stderr).contains("2026-12-24", "2 markers", "2026-12-25",
+          "unverifiable", "acknowledge_legacy_days")
+      assertThat(pg.schema()).isEqualTo(legacy)
+      pg.migrate("-v", "rehearsal_rollback=on")
+      assertThat(pg.schema()).isEqualTo(legacy)
+      assertThat(pg.legacyFacts()).isEqualTo(before)
+
+      // Kill only the upgrading session after DDL and backfills, before the version stamp.
+      val actions = "${pg.root}/migrations/actions.sql"
+      assertThat(pg.execInContainer("sh", "-c",
+          "echo 'SELECT pg_terminate_backend(pg_backend_pid());' >> $actions").exitCode).isZero()
+      val interrupted = pg.psql("-v", "acknowledge_legacy_days=on", "-f", pg.upgrade)
+      assertThat(interrupted.exitCode).isNotZero()
+      assertThat(interrupted.stderr).contains("terminating connection")
+      assertThat(pg.schema()).isEqualTo(legacy)
+      assertThat(pg.legacyFacts()).isEqualTo(before)
+      pg.copy("db_scripts/migrations/actions.sql", actions)
+      pg.migrate()
+      assertThat(pg.schema()).isEqualTo(clean)
+      assertThat(pg.legacyFacts()).isEqualTo(before)
+      assertThat(pg.sql("SELECT version FROM redesign_schema")).isEqualTo("1")
+      assertThat(pg.sql("""
+          SELECT count(*) FROM user_dpms WHERE source IS NULL AND original_suggestion IS NULL
+            AND disposition IS NULL AND author_id = 1 AND author_name = 'Test Admin' AND revision = 0
+      """)).isEqualTo("4")
+      pg.restartDatabase()
+      pg.runSql("-f", pg.upgrade)
+      assertThat(pg.schema()).isEqualTo(clean)
+      assertThat(pg.legacyFacts()).isEqualTo(before)
+      assertThat(pg.sql("SELECT day, details_available FROM autogen_days ORDER BY day").lines())
+          .containsExactly("2026-12-24|f", "2026-12-25|f")
+      pg.sql("INSERT INTO redesign_schema VALUES (2)")
+      assertThat(pg.psql("-f", pg.upgrade).exitCode).isNotZero()
+    }
+  }
+
+  @Test
+  fun aSingleMarkerIsStillAmbiguousAndInvalidTimesCannotBeAcknowledged() {
+    Pg().use { pg ->
+      pg.start()
+      pg.legacy()
+      pg.sql("DELETE FROM auto_submissions WHERE auto_submission_id <> 1")
+      val single = pg.psql("-c", "SET client_min_messages = warning", "-f", pg.upgrade)
+      assertThat(single.exitCode).isNotZero()
+      assertThat(single.stderr).contains("2026-12-24", "1 marker", "unverifiable")
+      pg.sql("INSERT INTO auto_submissions(submitted) VALUES ('infinity')")
+      val invalid = pg.psql("-v", "acknowledge_legacy_days=on", "-f", pg.upgrade)
+      assertThat(invalid.exitCode).isNotZero()
+      assertThat(invalid.stderr).contains("Non-finite AutoGen timestamp")
+      assertThat(pg.sql("SELECT to_regclass('redesign_schema')")).isEmpty()
+    }
+  }
+
+  @Test
+  fun lateLegacyWriteWaitsForBridgeAndCleanupCannotReopenADay() {
+    Pg().use { pg ->
+      pg.start()
+      pg.legacy()
+      pg.sql("INSERT INTO auto_submissions(submitted) SELECT max(submitted) FROM auto_submissions")
+      DriverManager.getConnection(pg.jdbcUrl, pg.username, pg.password).use { connection ->
+        connection.autoCommit = false
+        connection.createStatement().execute("LOCK TABLE users IN ACCESS SHARE MODE")
+        val workers = Executor { Thread.startVirtualThread(it) }
+        val migrating = CompletableFuture.runAsync({ pg.migrate() }, workers)
+        await().until {
+          pg.sql("""
+              SELECT EXISTS (SELECT FROM pg_locks WHERE relation = 'auto_submissions'::regclass
+                AND mode IN ('ShareRowExclusiveLock','AccessExclusiveLock','ExclusiveLock') AND granted)
+          """) == "t"
+        }
+        // Even if the session default is repeatable read, a second upgrade
+        // needs a fresh snapshot after acquiring the serialization lock.
+        val retry = CompletableFuture.runAsync({
+          pg.runSql("-c", "SET default_transaction_isolation = 'repeatable read'", "-f", pg.upgrade)
+        }, workers)
+        await().until {
+          pg.sql("SELECT EXISTS (SELECT FROM pg_locks WHERE locktype = 'advisory' AND NOT granted)") == "t"
+        }
+        val late = CompletableFuture.runAsync({
+          pg.sql("INSERT INTO auto_submissions(submitted) VALUES ('2027-07-01 03:59:59+00')")
+        }, workers)
+        await().until {
+          pg.sql("""
+              SELECT EXISTS (SELECT FROM pg_locks WHERE relation = 'auto_submissions'::regclass
+                AND mode = 'RowExclusiveLock' AND NOT granted)
+          """) == "t"
+        }
+        connection.commit()
+        migrating.get(10, TimeUnit.SECONDS)
+        retry.get(10, TimeUnit.SECONDS)
+        late.get(10, TimeUnit.SECONDS)
+      }
+      val history = pg.sql("SELECT auto_submission_id, submitted FROM auto_submissions ORDER BY 1")
+      pg.sql("DELETE FROM auto_submissions")
+      pg.restartDatabase()
+      pg.migrate()
+      assertThat(pg.sql("SELECT auto_submission_id, submitted FROM autogen_markers ORDER BY 1"))
+          .isEqualTo(history)
+      assertThat(pg.sql("SELECT day, count(*) FROM autogen_markers GROUP BY day ORDER BY day").lines())
+          .containsExactly("2026-12-24|2", "2026-12-25|2", "2027-06-30|1")
+      assertThat(pg.psql("-c", "INSERT INTO auto_submissions(submitted) VALUES ('2027-06-30 12:00:00+00')")
+          .stderr).contains("autogen_days_pkey")
+      assertThat(pg.sql("SELECT count(*) FROM auto_submissions")).isEqualTo("0")
+      assertThat(pg.psql("-c", "DELETE FROM autogen_markers").exitCode).isNotZero()
+      // An operator bypassing the bridge must leave an observable discrepancy.
+      pg.sql("""
+          ALTER TABLE auto_submissions DISABLE TRIGGER reserve_autogen_day;
+          INSERT INTO auto_submissions(submitted) VALUES ('2027-07-01 04:00:00+00');
+      """)
+      assertThat(pg.psql("-f", pg.upgrade).stderr).contains("disagree with the preserved history")
+    }
+  }
+
+  @Test
+  fun snapshotsSurviveReassignmentAndBulkChangesAdvanceRevisions() {
+    Pg().use { pg ->
+      pg.start()
+      pg.legacy()
+      pg.migrate()
+      pg.sql("""
+          UPDATE users SET points = 0;
+          UPDATE users SET username = 'changed@example.invalid' WHERE id = 1;
+          UPDATE dpms SET active = false;
+          UPDATE dpm_groups SET active = false;
+          UPDATE user_dpms SET ignored = true;
+      """)
+      assertThat(pg.sql("SELECT enabled, revision, address_revision FROM users WHERE id = 1"))
+          .isEqualTo("t|2|1")
+      assertThat(pg.sql("SELECT revision, address_revision FROM users WHERE id = 2")).isEqualTo("1|0")
+      for (table in listOf("dpms", "dpm_groups", "user_dpms")) {
+        assertThat(pg.sql("SELECT DISTINCT revision FROM $table")).isEqualTo("1")
+      }
+      pg.sql("""
+          INSERT INTO user_dpms(create_id, user_id, block, date, dpm_id, points, created_at,
+              start_time, end_time, source, original_suggestion)
+          VALUES (1, -701, 'EB2', current_date, 3, 2, now(), '00:00', '01:00', 'manual', 0);
+          UPDATE user_dpms SET create_id = 2;
+          UPDATE users SET managerid = 2 WHERE managerid = 1;
+          DELETE FROM users WHERE id = 1;
+      """)
+      assertThat(pg.sql("SELECT author_id, author_name, count(*) FROM user_dpms GROUP BY 1,2"))
+          .isEqualTo("1|Test Admin|5")
+      for (change in listOf("author_id=2", "author_name='New'", "source=NULL", "original_suggestion=2")) {
+        assertThat(pg.psql("-c", "UPDATE user_dpms SET $change WHERE source='manual'").exitCode)
+            .isNotZero()
+      }
+    }
+  }
+}

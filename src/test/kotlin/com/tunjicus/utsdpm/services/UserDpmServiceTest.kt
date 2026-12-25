@@ -85,6 +85,27 @@ class UserDpmServiceTest : BaseIntegrationTest() {
 
   @Test
   @Transactional
+  fun `a manager cannot reverse or rewrite a settled approval on their own roster`() {
+    val manager = userRepository.findByUsername("manager@test.com")!!
+    val driver = userRepository.findByUsername("driver@test.com")!!
+    whenever(authService.getCurrentUser()).thenReturn(manager)
+    val award = createDpm("Credit", 2, createGroup("Attendance"))
+    val approved = createUserDpm(driver, manager, award, points = 2, approved = true)
+    listOf(PatchDpmDto(null, true, null), PatchDpmDto(1, null, false)).forEach {
+      assertThrows<UserNotAuthorizedException> { userDpmService.updateDpm(approved.id!!, it) }
+    }
+    val pending = createUserDpm(driver, manager, award, points = 2, approved = false)
+    assertThrows<UserNotAuthorizedException> {
+      userDpmService.updateDpm(pending.id!!, PatchDpmDto(null, ignored = true, approved = true))
+    }
+    assertThat(pending.approved).isFalse()
+    assertThat(pending.ignored).isFalse()
+    assertThat(approved.ignored).isFalse()
+    assertThat(approved.points).isEqualTo(2)
+  }
+
+  @Test
+  @Transactional
   fun `should create new DPM successfully`() {
     val dpmGroup = dpmGroupRepository.save(DpmGroup().apply { groupName = "Test Group" })
     val dpm =
@@ -127,6 +148,9 @@ class UserDpmServiceTest : BaseIntegrationTest() {
     assertThat(savedDpm.points).isEqualTo(10)
     assertThat(savedDpm.createdUser).isEqualTo(admin)
     assertThat(savedDpm.user).isEqualTo(driver)
+    assertThat(savedDpm.source).isEqualTo("MANUAL")
+    assertThat(savedDpm.authorId).isEqualTo(admin.id)
+    assertThat(savedDpm.originalSuggestion).isEqualTo(10)
   }
 
   @Test

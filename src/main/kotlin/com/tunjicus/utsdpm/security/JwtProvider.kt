@@ -2,53 +2,41 @@ package com.tunjicus.utsdpm.security
 
 import com.tunjicus.utsdpm.configs.JwtProperties
 import com.tunjicus.utsdpm.services.AuthService
-import io.jsonwebtoken.ExpiredJwtException
+import io.jsonwebtoken.JwtException
 import io.jsonwebtoken.Jwts
 import io.jsonwebtoken.security.Keys
-import org.slf4j.LoggerFactory
+import java.util.Date
 import org.springframework.security.core.Authentication
 import org.springframework.stereotype.Component
-import java.util.*
 
 @Component
 class JwtProvider(private val jwtProperties: JwtProperties) {
-  companion object {
-    private val LOGGER = LoggerFactory.getLogger(JwtProvider::class.java)
-  }
-
-  private val encodedSecret = jwtProperties.secret.encodeToByteArray()
-
-  private val secretKey = Keys.hmacShaKeyFor(encodedSecret)
+  private val secretKey = Keys.hmacShaKeyFor(jwtProperties.secret.encodeToByteArray())
+  private val parser = Jwts.parser().verifyWith(secretKey).build()
 
   fun generateToken(authentication: Authentication): String {
-    val userPrincipal = authentication.principal as UserPrincipal
+    val principal = authentication.principal as UserPrincipal
     val now = Date()
-    val expiryDate = Date(now.time + jwtProperties.expirationMs)
-
     return Jwts.builder()
-        .subject(userPrincipal.username)
+        .subject(principal.username)
+        .claim("accountId", principal.accountId)
+        .claim("role", AuthService.getRole(authentication.authorities))
         .issuedAt(now)
-        .expiration(expiryDate)
+        .expiration(Date(now.time + jwtProperties.expirationMs))
         .signWith(secretKey)
-        .claims(mapOf(Pair("role", AuthService.getRole(authentication.authorities))))
         .compact()
   }
 
-  fun getUserUsernameFromJWT(token: String): String {
-    val claims =
-        Jwts.parser().verifyWith(secretKey).build().parseSignedClaims(token).payload
-    return claims.subject
-  }
-
-  fun validateToken(token: String): Boolean {
+  // The email and role in a token are snapshots for legacy clients, never authorization.
+  fun verifiedAccountId(token: String): Int? {
     return try {
-      Jwts.parser().verifyWith(secretKey).build().parseSignedClaims(token)
-      true
-    } catch (_: ExpiredJwtException) {
-      false
-    } catch (ex: Exception) {
-      LOGGER.error("Unhandled while validating jwt token", ex)
-      false
+      val claims = parser.parseSignedClaims(token).payload
+      if (claims.expiration == null || claims.subject.isNullOrBlank()) return null
+      (claims["accountId"] as? Int)?.takeIf { it > 0 }
+    } catch (_: JwtException) {
+      null
+    } catch (_: IllegalArgumentException) {
+      null
     }
   }
 }

@@ -5,12 +5,49 @@ import jakarta.persistence.*
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZonedDateTime
+import org.hibernate.annotations.Generated
+import org.hibernate.annotations.ColumnDefault
+import org.hibernate.generator.EventType
 import org.hibernate.proxy.HibernateProxy
 
 @Entity
 @Table(name = "user_dpms")
 class UserDpm {
   @Id @GeneratedValue(strategy = GenerationType.IDENTITY) @Column(name = "user_dpm_id") var id: Int? = null
+
+  @Generated(event = [EventType.INSERT, EventType.UPDATE])
+  @ColumnDefault("0")
+  @Column(nullable = false)
+  var revision: Long = 0
+    protected set
+
+  @Column(updatable = false)
+  var source: String? = null
+    protected set
+
+  @Column(name = "author_id", updatable = false)
+  var authorId: Int? = null
+    protected set
+
+  @Column(name = "author_name", updatable = false)
+  var authorName: String? = null
+    protected set
+
+  @Column(name = "original_suggestion", updatable = false, columnDefinition = "int2")
+  var originalSuggestion: Int? = null
+    protected set
+
+  @Column
+  var disposition: String? = null
+
+  fun recordOrigin(source: String, author: User, at: ZonedDateTime) {
+    check(id == null && this.source == null)
+    createdAt = at
+    this.source = source
+    authorId = requireNotNull(author.id)
+    authorName = "${author.firstname} ${author.lastname}".trim()
+    originalSuggestion = requireNotNull(points)
+  }
 
   @ManyToOne(fetch = FetchType.LAZY, optional = false)
   @JoinColumn(name = "create_id")

@@ -12,7 +12,8 @@ import com.tunjicus.utsdpm.exceptions.UserNotFoundException
 import com.tunjicus.utsdpm.helpers.FormatHelpers
 import com.tunjicus.utsdpm.models.AutogenDpm
 import com.tunjicus.utsdpm.models.DpmReceivedEmail
-import com.tunjicus.utsdpm.repositories.DpmRepository
+import java.time.Clock
+import java.time.ZonedDateTime
 import com.tunjicus.utsdpm.repositories.UserDpmRepository
 import com.tunjicus.utsdpm.repositories.UserRepository
 import jakarta.transaction.Transactional
@@ -25,24 +26,26 @@ import org.springframework.stereotype.Service
 class UserDpmService(
     private val userRepository: UserRepository,
     private val userDpmRepository: UserDpmRepository,
-    private val dpmRepository: DpmRepository,
+    private val dpmService: DpmService,
+    private val clock: Clock,
     private val authService: AuthService,
     private val emailService: EmailService,
     private val appProperties: AppProperties
 ) {
+  @Transactional
   fun newDpm(dpmDto: PostDpmDto) {
     val createdBy = authService.getCurrentUser()
     val driver =
         userRepository.findByFullName(dpmDto.driver!!) ?: throw NameNotFoundException(dpmDto.driver)
     val dpm = dpmDto.toDpm()
 
-    val dpmType =
-        dpmRepository.findById(dpmDto.type!!).orElseThrow { DpmNotFoundException(dpmDto.type) }
+    val dpmType = dpmService.lockSelection(dpmDto)
 
     dpm.user = driver
     dpm.createdUser = createdBy
     dpm.dpmType = dpmType
     dpm.points = dpmType.points
+    dpm.recordOrigin("MANUAL", createdBy, now())
 
     userDpmRepository.save(dpm)
   }
@@ -52,16 +55,20 @@ class UserDpmService(
     val driver =
         userRepository.findByFullName(autogenDpm.name)
             ?: throw NameNotFoundException(autogenDpm.name)
-    val dpm = autogenDpm.toDpm()
+    val now = now()
+    val dpm = autogenDpm.toDpm(now.toLocalDate())
+    dpm.recordOrigin("AUTOGEN", createdBy, now)
 
     dpm.user = driver
     dpm.createdUser = createdBy
     userDpmRepository.save(dpm)
   }
 
+  private fun now(): ZonedDateTime = clock.instant().atZone(TimeService.ZONE_ID)
+
   fun getCurrentDpms(): Collection<HomeDpmDto> {
     val currentUser = authService.getCurrentUser()
-    val sixMonthsAgo = TimeService.getTodayZonedDateTime().minusMonths(6)
+    val sixMonthsAgo = now().minusMonths(6)
 
     return userDpmRepository.getCurrentDpms(currentUser.id!!, sixMonthsAgo).map(HomeDpmDto::from)
   }
@@ -82,6 +89,7 @@ class UserDpmService(
     }
   }
 
+  @Transactional
   fun updateDpm(id: Int, dto: PatchDpmDto) {
     val dpm = userDpmRepository.findById(id).orElseThrow { DpmNotFoundException(id) }
     val currentUser = authService.getCurrentUser()
@@ -94,7 +102,14 @@ class UserDpmService(
       throw UserNotAuthorizedException()
     }
 
-    // always update points if present
+    // The compatibility endpoint must not bypass the admin-only correction boundary.
+    if (dto.ignored == true && dto.approved != null) throw UserNotAuthorizedException()
+    if (dpm.ignored == true || dpm.approved == true &&
+        (!currentUser.hasAnyRole(RoleName.ADMIN) || dto.ignored != true ||
+          dto.points != null || dto.approved != null)) {
+      throw UserNotAuthorizedException()
+    }
+
     if (dto.points != null) dpm.points = dto.points
 
     updateApproved(dto, dpm)
