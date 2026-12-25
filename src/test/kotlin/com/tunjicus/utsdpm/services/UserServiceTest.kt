@@ -291,6 +291,67 @@ class UserServiceTest : BaseIntegrationTest() {
 
   @Test
   @Transactional
+  fun legacyBalancePaths() {
+    val admin = createUser("Test", "Admin", "admin@example.invalid", createRole(RoleName.ADMIN))
+    val role = createRole(RoleName.SUPERVISOR)
+    val group = createGroup("Balance paths")
+    val credit = createDpm("Credit", 2, group)
+    val debit = createDpm("Debit", -1, group)
+
+    data class Supervisor(val id: Int, val approvedId: Int, val pendingId: Int)
+
+    fun seedSupervisor(email: String): Supervisor {
+      val user = createUser("Test", "Supervisor", email, role, admin, fullTime = false, points = 4)
+      val approved = createUserDpm(user, admin, credit, points = 2, approved = true)
+      val pending = createUserDpm(user, admin, debit, points = -1, approved = false)
+      return Supervisor(user.id!!, approved.id!!, pending.id!!)
+    }
+
+    fun flushAndClear() {
+      entityManager.flush()
+      entityManager.clear()
+    }
+
+    fun assertBalance(supervisor: Supervisor, points: Int, fullTime: Boolean) {
+      val user = userRepository.findById(supervisor.id).orElseThrow()
+      assertThat(user.points).isEqualTo(points)
+      assertThat(user.fullTime).isEqualTo(fullTime)
+    }
+
+    fun assertFlags(id: Int, approved: Boolean, ignored: Boolean) {
+      val dpm = userDpmRepository.findById(id).orElseThrow()
+      assertThat(dpm.approved).isEqualTo(approved)
+      assertThat(dpm.ignored).isEqualTo(ignored)
+    }
+
+    val converted = seedSupervisor("converted@example.invalid")
+    val partTimer = seedSupervisor("parttimer@example.invalid")
+    flushAndClear()
+
+    userService.updateUser(UserDetailDto().apply { fullTime = true }, converted.id)
+    flushAndClear()
+
+    assertBalance(converted, points = 0, fullTime = true)
+    assertFlags(converted.approvedId, approved = true, ignored = false)
+    assertFlags(converted.pendingId, approved = false, ignored = true)
+    assertBalance(partTimer, points = 4, fullTime = false)
+    assertFlags(partTimer.approvedId, approved = true, ignored = false)
+    assertFlags(partTimer.pendingId, approved = false, ignored = false)
+
+    flushAndClear()
+    userService.resetPointBalances()
+    flushAndClear()
+
+    assertBalance(partTimer, points = 0, fullTime = false)
+    assertFlags(partTimer.approvedId, approved = true, ignored = true)
+    assertFlags(partTimer.pendingId, approved = false, ignored = false)
+    assertBalance(converted, points = 0, fullTime = true)
+    assertFlags(converted.approvedId, approved = true, ignored = false)
+    assertFlags(converted.pendingId, approved = false, ignored = true)
+  }
+
+  @Test
+  @Transactional
   fun `sendPointsEmail should trigger email service`() {
     val managerRole = createRole(RoleName.MANAGER)
     val analystRole = createRole(RoleName.ANALYST)
