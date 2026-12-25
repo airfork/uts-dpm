@@ -1,23 +1,27 @@
 package com.tunjicus.utsdpm.models
 
-import com.tunjicus.utsdpm.helpers.FormatHelpers
-
 data class DpmReceivedEmail(
-  val name: String,
-  val dpmType: String,
-  val receivedDate: String,
-  val manager: String,
-  val url: String
+    val subject: String,
+    val explanation: String,
+    val typeName: String,
+    val change: String,
+    val shiftDate: String,
+    val block: String,
+    val contact: String,
+    val action: String,
+    val url: String,
 ) {
-  private val year: String = FormatHelpers.currentYear()
-
-  fun toMap(): Map<String, String> =
-    mapOf(
-      Pair("name", name),
-      Pair("dpmType", dpmType),
-      Pair("receivedDate", receivedDate),
-      Pair("manager", manager),
-      Pair("url", url),
-      Pair("year", year)
-    )
+  fun plainText() = buildString {
+    appendLine("UTS DPM")
+    appendLine(subject)
+    if (explanation.isNotEmpty()) appendLine(explanation)
+    appendLine()
+    appendLine(typeName)
+    appendLine("Balance change $change")
+    appendLine("Shift date $shiftDate")
+    if (block.isNotBlank()) appendLine("Block $block")
+    appendLine()
+    appendLine("$action $url")
+    appendLine("Questions? Contact $contact.")
+  }
 }

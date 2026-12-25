@@ -33,6 +33,17 @@ class UserDpm {
   var authorName: String? = null
     protected set
 
+  // PostgreSQL snapshots the catalog label on insert. In-memory events
+  // can still be rendered before they have been reloaded from the database.
+  @Column(name = "type_name", insertable = false, updatable = false)
+  private var recordedTypeName: String? = null
+
+  val typeName: String?
+    get() = recordedTypeName ?: dpmType?.dpmName
+
+  val recordedAuthor: String
+    get() = authorName ?: listOfNotNull(createdUser?.firstname, createdUser?.lastname).joinToString(" ").trim()
+
   @Column(name = "original_suggestion", updatable = false, columnDefinition = "int2")
   var originalSuggestion: Int? = null
     protected set

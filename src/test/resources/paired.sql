@@ -2,7 +2,7 @@ BEGIN;
 -- Validate the actual install before adding any test-only rows.
 DO $$
 BEGIN
-  IF (SELECT version FROM redesign_schema) IS DISTINCT FROM 1 THEN
+  IF (SELECT version FROM redesign_schema) IS DISTINCT FROM 2 THEN
     RAISE EXCEPTION 'Unexpected redesign schema';
   END IF;
 END $$;
@@ -46,8 +46,15 @@ WHERE u.username = 'driver@example.invalid';
 INSERT INTO user_dpms (user_dpm_id, create_id, user_id, block, date, dpm_id, points,
                        created_at, approved, ignored, start_time, end_time)
 VALUES (3, 5, 10, 'EB3', '2025-12-24', 3, 120, '2025-12-25 00:30-05', true, true, '23:00', '00:15');
-SELECT setval(pg_get_serial_sequence('user_dpms', 'user_dpm_id'), 3);
+-- Exercise deep links beyond page one, late entries and independent balances.
+UPDATE users SET points=7 WHERE id=9;
+INSERT INTO user_dpms (user_dpm_id, create_id, user_id, block, date, dpm_id,
+                       points, created_at, approved, start_time, end_time)
+SELECT n, 5, 10, 'HX' || n, DATE '2026-11-02', 3, 2,
+       TIMESTAMPTZ '2026-12-25 11:45-05' - (n-10)*interval '1 day', true, '10:00', '13:00'
+FROM generate_series(10,21) n;
+SELECT setval(pg_get_serial_sequence('user_dpms', 'user_dpm_id'), 21);
 
 CREATE TABLE paired_fixture (version integer PRIMARY KEY);
-INSERT INTO paired_fixture VALUES (1);
+INSERT INTO paired_fixture VALUES (2);
 COMMIT;

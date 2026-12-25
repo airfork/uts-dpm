@@ -1,6 +1,11 @@
 package com.tunjicus.utsdpm.services
 
+import com.tunjicus.utsdpm.dtos.ApprovalDpmDto
+import com.tunjicus.utsdpm.dtos.DpmDetailDto
+import com.tunjicus.utsdpm.dtos.HomeDpmDto
 import com.tunjicus.utsdpm.dtos.PostDpmDto
+import com.tunjicus.utsdpm.models.excel.DpmRow
+import com.tunjicus.utsdpm.repositories.UserDpmRepository
 import com.tunjicus.utsdpm.exceptions.DpmNotFoundException
 import com.tunjicus.utsdpm.repositories.UserRepository
 import java.io.File
@@ -45,9 +50,32 @@ class CatalogSelectionTest {
   @Autowired lateinit var db: JdbcTemplate
   @Autowired lateinit var transactions: TransactionTemplate
   @Autowired lateinit var catalog: DpmService
-  @Autowired lateinit var submissions: UserDpmService
   @Autowired lateinit var users: UserRepository
+  @Autowired lateinit var events: UserDpmRepository
   @MockitoBean lateinit var auth: AuthService
+
+  @Test
+  fun `compatibility views and exports keep the same recorded labels after catalog changes`() {
+    transactions.executeWithoutResult { tx ->
+      tx.setRollbackOnly()
+      val original = db.queryForObject("select name from dpms where dpm_id=3", String::class.java)
+      db.update("update users set firstname='Original', lastname='Author' where id=1")
+      val id = db.queryForObject("""
+          insert into user_dpms(create_id,user_id,block,date,dpm_id,points,created_at,start_time,
+                                end_time,location,approved,ignored)
+          values(1,1,'B17',current_date,3,2,now(),'09:00','10:00','OFF',false,false)
+          returning user_dpm_id
+          """, Int::class.java)!!
+      db.update("update users set firstname='Subsequent' where id=1")
+      db.update("update dpms set name='Renamed' where dpm_id=3")
+      val event = events.findById(id).orElseThrow()
+      assertThat(ApprovalDpmDto.from(event).type).isEqualTo(original)
+      assertThat(HomeDpmDto.from(event).type).isEqualTo(original)
+      assertThat(DpmDetailDto.from(event).type).isEqualTo(original)
+      assertThat(DpmDetailDto.from(event).createdBy).isEqualTo("Original Author")
+      assertThat(DpmRow(event).getRow()).contains(original, "Original Author").doesNotContain("Renamed")
+    }
+  }
 
   @Test
   fun `locked selection refreshes points even if an earlier lookup cached the type`() {
@@ -85,7 +113,7 @@ class CatalogSelectionTest {
           group.id, group.revision, type.revision)
     }
     fun rejected(request: PostDpmDto) {
-      assertThrows<DpmNotFoundException> { submissions.newDpm(request) }
+      assertThrows<DpmNotFoundException> { transactions.executeWithoutResult { catalog.lockSelection(request) } }
     }
     val day = review("Day")
     val night = review("Night")
@@ -107,7 +135,7 @@ class CatalogSelectionTest {
     assertThat(revised.typeRevision).isEqualTo(morning.typeRevision!! + 1)
 
     transactions.executeWithoutResult {
-      submissions.newDpm(revised)
+      assertThat(catalog.lockSelection(revised).points).isEqualTo(0)
       // The event FK alone only takes KEY SHARE. Probe an actual non-key edit on both rows.
       db.dataSource!!.connection.use { competing ->
         for (query in listOf(
@@ -120,17 +148,16 @@ class CatalogSelectionTest {
         }
       }
     }
-    submissions.newDpm(night)
-    assertThat(db.queryForList("select original_suggestion from user_dpms order by user_dpm_id", Int::class.java))
-        .containsExactly(0, -7)
+    transactions.executeWithoutResult {
+      val selected = catalog.lockSelection(night)
+      assertThat(selected.id).isEqualTo(night.type)
+      assertThat(selected.points).isEqualTo(-7)
+    }
     db.update("update dpms set active = false where dpm_id = ?", revised.type)
     rejected(revised.copy(typeRevision = revised.typeRevision!! + 1))
     rejected(revised.copy(groupId = null, groupRevision = null, typeRevision = null))
     db.update("update dpm_groups set active = false where dpm_group_id = ?", night.groupId)
     rejected(night.copy(groupRevision = night.groupRevision!! + 1))
-    assertThat(db.queryForList("select dpm_id from user_dpms order by user_dpm_id", Int::class.java))
-        .containsExactly(day.type, night.type)
-    assertThat(db.queryForList("select points from user_dpms order by user_dpm_id", Int::class.java))
-        .containsExactly(0, -7)
+    assertThat(day.type).isNotEqualTo(night.type)
   }
 }

@@ -12,13 +12,12 @@ class DpmRow(userDpm: UserDpm) : ExcelRow {
   private val startTime = FormatHelpers.outboundDpmTime(userDpm.startTime)
   private val endTime = FormatHelpers.outboundDpmTime(userDpm.endTime)
   private val date = FormatHelpers.outboundDpmDate(userDpm.date)
-  private val type = userDpm.dpmType?.dpmName
+  private val type = userDpm.typeName
   private val points = userDpm.points?.toString()
   private val notes = userDpm.notes
   private val status = MiscHelpers.generateDpmStatusMessage(userDpm.approved!!, userDpm.ignored!!)
   private val createdAt = FormatHelpers.createdAtExcel(userDpm.createdAt)
-  private val createdBy =
-      "${userDpm.createdUser?.firstname} ${userDpm.createdUser?.lastname}".trim()
+  private val createdBy = userDpm.recordedAuthor
 
   override fun getRow(): List<String?> =
       listOf(

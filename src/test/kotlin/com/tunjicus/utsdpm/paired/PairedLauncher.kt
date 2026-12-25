@@ -40,12 +40,15 @@ fun main(args: Array<String>) {
             "ready" -> server.ready()
             "restart" -> server.restart()
             "reset" -> server.restart(reset = true)
-            "drain", "mail" -> server.drain()
+            "drain", "mail", "facts" -> server.drain()
             "stop" -> server.close()
             else -> return@request
           }
-          val reply = if (command == "mail") ObjectMapper().writeValueAsString(server.mail)
-              else """{"schema":1,"fixture":1,"mail":${server.mail.size}}"""
+          val reply = when (command) {
+            "mail" -> ObjectMapper().writeValueAsString(server.mail)
+            "facts" -> ObjectMapper().writeValueAsString(server.facts())
+            else -> """{"schema":2,"fixture":2,"mail":${server.mail.size}}"""
+          }
           Channels.newWriter(client, Charsets.UTF_8).apply { write(reply); flush() }
           if (command == "stop") return
         }

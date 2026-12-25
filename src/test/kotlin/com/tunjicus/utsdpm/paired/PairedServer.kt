@@ -30,7 +30,7 @@ internal fun rejectOverrides(keys: Collection<String>) {
   require(override == null) { "Refusing paired launch with external configuration: $override" }
 }
 
-internal data class Delivery(val to: String, val subject: String, val html: String)
+internal data class Delivery(val to: String, val subject: String, val html: String, val text: String?)
 internal class Sink : CopyOnWriteArrayList<Delivery>()
 
 @TestConfiguration(proxyBeanMethods = false)
@@ -39,8 +39,8 @@ internal class PairedConfig {
   fun pairedClock(): Clock = Clock.fixed(Instant.parse("2026-12-25T17:00:00Z"), TimeService.ZONE_ID)
 
   @Bean @Primary
-  fun recordingTransport(sink: Sink) = MailTransport { to, subject, html ->
-    sink.add(Delivery(to, subject, html))
+  fun recordingTransport(sink: Sink) = MailTransport { to, subject, html, text ->
+    sink.add(Delivery(to, subject, html, text))
   }
 
   @Bean @Primary
@@ -112,13 +112,24 @@ internal class PairedServer(private val port: Int = 8080) : AutoCloseable {
 
   fun ready() {
     val jdbc = context.getBean(JdbcTemplate::class.java)
-    check(jdbc.queryForObject("SELECT version FROM redesign_schema", Int::class.java) == 1)
-    check(jdbc.queryForObject("SELECT version FROM paired_fixture", Int::class.java) == 1)
+    check(jdbc.queryForObject("SELECT version FROM redesign_schema", Int::class.java) == 2)
+    check(jdbc.queryForObject("SELECT version FROM paired_fixture", Int::class.java) == 2)
   }
 
   // All @Async calls share the single worker. A queued barrier waits for previously submitted mail.
   fun drain() {
     context.getBean(ThreadPoolTaskExecutor::class.java).submit(Runnable {}).get(30, TimeUnit.SECONDS)
+    context.getBean(com.tunjicus.utsdpm.services.ApprovalMailWorker::class.java).drain()
+  }
+
+  // Aggregate evidence from the isolated fixture, never arbitrary SQL from clients.
+  fun facts(): Map<String, Int> {
+    val db = context.getBean(JdbcTemplate::class.java)
+    fun count(sql: String) = requireNotNull(db.queryForObject(sql, Int::class.java))
+    return mapOf(
+        "events" to count("SELECT count(*) FROM user_dpms WHERE source='MANUAL'"),
+        "effects" to count("SELECT count(*) FROM decision_effects"),
+        "accepted" to count("SELECT count(*) FROM mail_outbox WHERE status='ACCEPTED'"))
   }
 
   fun restart(reset: Boolean = false) {

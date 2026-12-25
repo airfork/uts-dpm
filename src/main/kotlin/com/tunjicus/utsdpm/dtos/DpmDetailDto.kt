@@ -25,8 +25,8 @@ class DpmDetailDto(
       return DpmDetailDto(
         id = userDpm.id!!,
         driver = userDpm.user?.firstname!! + " " + userDpm.user?.lastname!!,
-        createdBy = userDpm.createdUser?.firstname!! + " " + userDpm.createdUser?.lastname,
-        type = userDpm.dpmType!!.dpmName,
+        createdBy = userDpm.recordedAuthor,
+        type = userDpm.typeName!!,
         points = userDpm.points!!,
         block = userDpm.block!!,
         location = userDpm.location!!,
