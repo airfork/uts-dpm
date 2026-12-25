@@ -3,9 +3,12 @@ package com.tunjicus.utsdpm.entities
 import com.tunjicus.utsdpm.enums.RoleName
 import jakarta.persistence.*
 import org.hibernate.annotations.ColumnDefault
+import org.hibernate.annotations.DynamicUpdate
 
 @Entity
 @Table(name = "users")
+// A profile or balance write must never restore an unchanged, stale recovery address.
+@DynamicUpdate
 class User {
   @Id @GeneratedValue(strategy = GenerationType.IDENTITY) @Column(name = "id") var id: Int? = null
 
@@ -13,7 +16,7 @@ class User {
 
   @Column(name = "username", nullable = false, length = 40) var username: String? = null
 
-  @Column(name = "password", nullable = false, length = 60, columnDefinition = "bpchar")
+  @Column(name = "password", nullable = false, length = 60, columnDefinition = "bpchar", updatable = false)
   var password: String? = null
 
   @Column(name = "firstname", nullable = false, length = 60) var firstname: String? = null
@@ -38,7 +41,12 @@ class User {
   var addressRevision: Long = 0
     protected set
 
-  @Column(name = "changed") var changed: Boolean? = false
+  @ColumnDefault("0")
+  @Column(name = "credential_revision", nullable = false, insertable = false, updatable = false)
+  var credentialRevision: Long = 0
+    protected set
+
+  @Column(name = "changed", updatable = false) var changed: Boolean? = false
 
   @Column(name = "points", columnDefinition = "int2") var points: Int? = null
 

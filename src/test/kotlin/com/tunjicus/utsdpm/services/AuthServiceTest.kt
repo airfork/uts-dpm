@@ -129,6 +129,17 @@ class AuthServiceTest : BaseIntegrationTest() {
 
   @Test
   @Transactional
+  fun `current account rechecks credential revision after authentication`() {
+    val user = createUser("Test", "User", "test@example.org", createRole(RoleName.ADMIN))
+    authenticate(user)
+    entityManager.flush()
+    entityManager.clear()
+    db.update("UPDATE users SET credential_revision = credential_revision + 1 WHERE id = ?", user.id)
+    assertThrows<UsernameNotFoundException> { authService.getCurrentUser() }
+  }
+
+  @Test
+  @Transactional
   fun `current account rechecks authority after authentication`() {
     val user = createUser("Test", "User", "test@example.org", createRole(RoleName.ADMIN))
     authenticate(user)
@@ -209,6 +220,23 @@ class AuthServiceTest : BaseIntegrationTest() {
     val result = authService.changeRequired()
 
     assertThat(result.required).isFalse()
+  }
+
+  @Test
+  @Transactional
+  fun `legacy setup uses the same character and byte limits as emailed links`() {
+    val user = createUser("Test", "User", "length@test.com", createRole(RoleName.ADMIN), changed = false)
+    authenticate(user)
+    `when`(passwordEncoder.matches("currentPass", "password")).thenReturn(true)
+    for (value in listOf(" ".repeat(8), "😀".repeat(7), "é".repeat(37))) {
+      assertThrows<PasswordChangeException> {
+        authService.changePassword(ChangePasswordDto().apply {
+          currentPassword = "currentPass"
+          newPassword = value
+          confirmPassword = value
+        })
+      }
+    }
   }
 
   @Test

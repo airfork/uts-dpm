@@ -1,13 +1,19 @@
 package com.tunjicus.utsdpm.controllers
 
+import com.nimbusds.jose.JOSEObjectType
+import com.nimbusds.jose.JWSAlgorithm
+import com.nimbusds.jose.JWSHeader
+import com.nimbusds.jose.JWSObject
+import com.nimbusds.jose.Payload
+import com.nimbusds.jose.crypto.MACSigner
+import com.nimbusds.jose.crypto.MACVerifier
+import com.nimbusds.jwt.SignedJWT
 import com.tunjicus.utsdpm.BaseIntegrationTest
 import com.tunjicus.utsdpm.configs.JwtProperties
 import com.tunjicus.utsdpm.entities.User
 import com.tunjicus.utsdpm.enums.RoleName
-import io.jsonwebtoken.Jwts
-import io.jsonwebtoken.security.Keys
 import jakarta.transaction.Transactional
-import java.util.Date
+import java.time.Instant
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -28,9 +34,16 @@ class SessionSecurityTest : BaseIntegrationTest() {
   @Autowired private lateinit var jwt: JwtProperties
 
   private fun account(role: RoleName = RoleName.ADMIN, changed: Boolean = true): User {
-    val user = createUser("Taylor", "Smith", "staff@example.org", createRole(role), changed = changed)
-    user.password = encoder.encode("password123")
-    return user
+    return userRepository.save(User().apply {
+      firstname = "Taylor"
+      lastname = "Smith"
+      username = "staff@example.org"
+      password = encoder.encode("password123")
+      this.role = createRole(role)
+      fullTime = true
+      points = 0
+      this.changed = changed
+    })
   }
 
   private fun loginRequest(password: String = "password123") =
@@ -49,11 +62,13 @@ class SessionSecurityTest : BaseIntegrationTest() {
   fun `login signs the numeric account and session follows the same account after rename`() {
     val user = account()
     val token = login()
-    val key = Keys.hmacShaKeyFor(jwt.secret.encodeToByteArray())
-    val claims = Jwts.parser().verifyWith(key).build().parseSignedClaims(token).payload
-    assertThat(claims["accountId"]).isEqualTo(user.id)
+    val signed = SignedJWT.parse(token)
+    assertThat(signed.verify(MACVerifier(jwt.secret.encodeToByteArray()))).isTrue()
+    val claims = signed.jwtClaimsSet
+    assertThat(claims.getIntegerClaim("accountId")).isEqualTo(user.id)
+    assertThat(claims.getLongClaim("credentialRevision")).isZero()
     assertThat(claims.subject).isEqualTo(user.username)
-    assertThat(claims["role"]).isEqualTo("ADMIN")
+    assertThat(claims.getStringClaim("role")).isEqualTo("ADMIN")
     user.username = "new@example.org"
     user.firstname = "Alex"
     entityManager.flush()
@@ -80,31 +95,40 @@ class SessionSecurityTest : BaseIntegrationTest() {
   }
 
   @Test
-  fun `legacy and expired tokens cannot read the roster`() {
+  fun `only signed sessions with complete strictly typed claims authenticate`() {
     val user = account()
-    val key = Keys.hmacShaKeyFor(jwt.secret.encodeToByteArray())
-    val legacy = Jwts.builder().subject(user.username).claim("role", "ADMIN")
-      .expiration(Date(System.currentTimeMillis() + 60000)).signWith(key).compact()
-    val expired = Jwts.builder().subject(user.username).claim("accountId", user.id)
-      .claim("role", "ADMIN").expiration(Date(0)).signWith(key).compact()
-    read("users/names", legacy).andExpect(status().isUnauthorized)
-    read("users/names", expired).andExpect(status().isUnauthorized)
-    mvc.perform(get("/api/auth/session")).andExpect(status().isUnauthorized)
-  }
+    val now = Instant.now().epochSecond
+    val claims = mapOf("sub" to user.username, "accountId" to user.id, "credentialRevision" to 0,
+      "role" to "ADMIN", "iat" to now, "exp" to now + 60)
+    fun signed(payload: Map<String, Any?>, key: String = jwt.secret): String {
+      val header = JWSHeader.Builder(JWSAlgorithm.HS256).type(JOSEObjectType.JWT).build()
+      return JWSObject(header, Payload(objectMapper.writeValueAsString(payload)))
+        .apply { sign(MACSigner(key.encodeToByteArray())) }.serialize()
+    }
 
-  @Test
-  fun `malformed IDs or missing expiration cannot authenticate and stale bearer does not block login`() {
-    val user = account()
-    val key = Keys.hmacShaKeyFor(jwt.secret.encodeToByteArray())
-    val deadline = Date(System.currentTimeMillis() + 60000)
-    fun signed(id: Any, expires: Date?) = Jwts.builder().subject(user.username)
-      .claim("accountId", id).claim("role", "ADMIN").expiration(expires).signWith(key).compact()
-
-    read("auth/session", signed(user.id.toString(), deadline)).andExpect(status().isUnauthorized)
-    read("auth/session", signed(user.id!! + 0.5, deadline)).andExpect(status().isUnauthorized)
-    read("auth/session", signed(user.id!!, null)).andExpect(status().isUnauthorized)
+    read("users/names", signed(claims)).andExpect(status().isOk)
+    for (name in claims.keys) {
+      read("users/names", signed(claims - name)).andExpect(status().isUnauthorized)
+    }
+    val invalid = listOf(
+      "accountId" to user.id.toString(), "accountId" to user.id!! + 0.5,
+      "accountId" to 0, "accountId" to Int.MAX_VALUE.toLong() + 1,
+      "credentialRevision" to "0", "credentialRevision" to 0.0, "credentialRevision" to -1,
+      "credentialRevision" to 1, "credentialRevision" to Long.MAX_VALUE.toBigInteger().inc(),
+      "exp" to now, "exp" to (now + 60).toString(), "exp" to now + 60.5,
+      "iat" to now.toString(), "iat" to now + 30, "nbf" to now + 30, "nbf" to now.toString(),
+      "role" to false, "sub" to 42, "sub" to " "
+    )
+    for (claim in invalid) {
+      read("auth/session", signed(claims + claim)).andExpect(status().isUnauthorized)
+    }
+    read("auth/session", signed(claims, "x".repeat(32))).andExpect(status().isUnauthorized)
+    read("auth/session", signed(claims).substringBeforeLast('.') + ".").andExpect(status().isUnauthorized)
+    read("auth/session", "a.b.c.d.e").andExpect(status().isUnauthorized)
     read("auth/session", "malformed").andExpect(status().isUnauthorized)
-    mvc.perform(loginRequest().header("Authorization", "Bearer ${signed(user.id!!, Date(0))}"))
+    mvc.perform(get("/api/auth/session")).andExpect(status().isUnauthorized)
+    val expired = signed(claims + ("exp" to 0))
+    mvc.perform(loginRequest().header("Authorization", "Bearer $expired"))
       .andExpect(status().isOk).andExpect(jsonPath("$.token").isString)
   }
 
@@ -116,7 +140,7 @@ class SessionSecurityTest : BaseIntegrationTest() {
     entityManager.clear()
     assertThat(entityManager.createNativeQuery(
       "select column_name from information_schema.columns where table_name = 'users'"
-    ).resultList.map { it.toString() }).contains("enabled", "revision", "address_revision")
+    ).resultList.map { it.toString() }).contains("enabled", "revision", "address_revision", "credential_revision")
     entityManager.createNativeQuery("update users set enabled = false where id = :id")
       .setParameter("id", user.id).executeUpdate()
     read("users/names", token).andExpect(status().isUnauthorized)
@@ -183,7 +207,40 @@ class SessionSecurityTest : BaseIntegrationTest() {
       .andExpect(jsonPath("$.message").value("Current password is incorrect"))
     mvc.perform(change("password123").header("Authorization", "Bearer $token"))
       .andExpect(status().isOk)
-    read("users/names", token).andExpect(status().isOk)
-    read("auth/session", token).andExpect(jsonPath("$.changeRequired").value(false))
+    mvc.perform(loginRequest()).andExpect(status().isUnauthorized)
+    val fresh = mvc.perform(loginRequest("changed123")).andExpect(status().isOk).andReturn()
+    val signedIn = objectMapper.readTree(fresh.response.contentAsString)["token"].asText()
+    read("users/names", signedIn).andExpect(status().isOk)
+    read("auth/session", signedIn).andExpect(jsonPath("$.changeRequired").value(false))
+  }
+
+  @Test
+  fun `profile writes cannot restore stale credentials`() {
+    val user = account()
+    val hash = user.password
+    user.password = encoder.encode("badPassword")
+    user.changed = false
+    user.firstname = "Alex"
+    entityManager.flush()
+    entityManager.clear()
+    val stored = userRepository.findById(user.id!!).get()
+    assertThat(stored.firstname).isEqualTo("Alex")
+    assertThat(stored.password).isEqualTo(hash)
+    assertThat(stored.changed).isTrue()
+  }
+
+  @Test
+  fun `only the three public access posts bypass the forced-change gate`() {
+    account(changed = false)
+    val token = login()
+    for (path in listOf("request", "check", "save")) {
+      val route = "/api/auth/access/$path"
+      mvc.perform(post(route).header("Authorization", "Bearer $token").contentType(APPLICATION_JSON))
+        .andExpect(status().isBadRequest)
+      mvc.perform(get(route)).andExpect(status().isUnauthorized)
+      mvc.perform(post("$route/extra")).andExpect(status().isUnauthorized)
+      mvc.perform(post("$route/extra").header("Authorization", "Bearer $token"))
+        .andExpect(status().isSeeOther)
+    }
   }
 }

@@ -13,6 +13,7 @@ import org.junit.jupiter.api.assertThrows
 import org.mockito.Mockito.`when`
 import org.mockito.kotlin.any
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.verifyNoInteractions
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.test.context.bean.override.mockito.MockitoBean
 import java.time.LocalTime
@@ -20,6 +21,7 @@ import java.time.LocalTime
 class UserServiceTest : BaseIntegrationTest() {
   @Autowired private lateinit var userService: UserService
   @MockitoBean private lateinit var emailService: EmailService
+  @MockitoBean private lateinit var accessService: AccessService
   @MockitoBean private lateinit var authService: AuthService
 
   @AfterEach
@@ -56,7 +58,7 @@ class UserServiceTest : BaseIntegrationTest() {
     val managerRole = createRole(RoleName.MANAGER)
     val analystRole = createRole(RoleName.ANALYST)
     val manager = createUser("Manager", "User", "manager@test.com", managerRole)
-    val analyst = createUser("Test", "Analyst", "analyst@test.com", analystRole, manager, fullTime = true, points = 5)
+    val analyst = createUser("Test", "Analyst", "analyst@test.com", analystRole, manager, fullTime = true, points = 5, changed = true)
 
     entityManager.flush()
     entityManager.clear()
@@ -70,6 +72,7 @@ class UserServiceTest : BaseIntegrationTest() {
     assertThat(result.manager).isEqualTo("Manager User")
     assertThat(result.role).isEqualTo("Analyst")
     assertThat(result.fullTime).isTrue()
+    assertThat(result.accessKind).isEqualTo("RESET")
   }
 
   @Test
@@ -88,6 +91,7 @@ class UserServiceTest : BaseIntegrationTest() {
     val user = createUser("Test", "User", "test@test.com", role, manager, points = 10)
 
     val dto = UserDetailDto().apply {
+      addressRevision = user.addressRevision
       email = "newemail@test.com"
       firstname = "NewFirst"
       lastname = "NewLast"
@@ -194,7 +198,7 @@ class UserServiceTest : BaseIntegrationTest() {
 
   @Test
   @Transactional
-  fun `createUser should create user with encoded password and send welcome email`() {
+  fun `createUser should queue optional setup without sending a password`() {
     val managerRole = createRole(RoleName.MANAGER)
     createUser("Manager", "User", "manager@test.com", managerRole)
 
@@ -216,6 +220,26 @@ class UserServiceTest : BaseIntegrationTest() {
     assertThat(createdUser.points).isEqualTo(0)
     assertThat(createdUser.password).isNotNull()
     assertThat(createdUser.password).isNotEqualTo("newuser@test.com")
+    assertThat(createdUser.changed).isFalse()
+    assertThat(userService.findById(createdUser.id!!).accessKind).isEqualTo("SETUP")
+    verify(accessService).enqueueSetup(createdUser.id!!)
+    verifyNoInteractions(emailService)
+  }
+
+  @Test
+  fun `setup queue failure rolls back account creation`() {
+    createUser("Manager", "User", "manager@test.com", createRole(RoleName.MANAGER))
+    val dto = CreateUserDto().apply {
+      email = "newuser@test.com"
+      firstname = "New"
+      lastname = "User"
+      manager = "Manager User"
+      role = "Driver"
+    }
+    `when`(accessService.enqueueSetup(any())).thenThrow(IllegalStateException("queue unavailable"))
+    assertThrows<IllegalStateException> { userService.createUser(dto) }
+    assertThat(userRepository.findByUsername("newuser@test.com")).isNull()
+    verifyNoInteractions(emailService)
   }
 
   @Test
@@ -224,7 +248,9 @@ class UserServiceTest : BaseIntegrationTest() {
     val managerRole = createRole(RoleName.MANAGER)
     val manager = createUser("Manager", "User", "manager@test.com", managerRole)
     val analystRole = createRole(RoleName.ANALYST)
-    createUser("Existing", "User", "existing@test.com", analystRole, manager)
+    val existing = createUser("Existing", "User", "  Existing@test.com  ", analystRole, manager)
+    entityManager.createNativeQuery("UPDATE users SET enabled=false WHERE id=:id")
+        .setParameter("id", existing.id).executeUpdate()
 
     val dto = CreateUserDto().apply {
       email = "existing@test.com"
@@ -368,15 +394,13 @@ class UserServiceTest : BaseIntegrationTest() {
 
   @Test
   @Transactional
-  fun `resetPassword should generate new password and send email`() {
+  fun `profile edit cannot claim another account's email ignoring case and spaces`() {
     val role = createRole(RoleName.ANALYST)
-    val user = createUser("Test", "User", "test@test.com", role)
-
-    userService.resetPassword(user.id!!)
-    entityManager.flush()
-    entityManager.clear()
-
-    val updatedUser = userRepository.findById(user.id!!).get()
-    assertThat(updatedUser.changed).isFalse()
+    val user = createUser("Test", "User", "user@test.com", role)
+    createUser("Other", "User", "other@test.com", role)
+    userService.updateUser(UserDetailDto().apply { addressRevision = user.addressRevision; email = " USER@test.com " }, user.id!!)
+    assertThrows<UserAlreadyExistsException> {
+      userService.updateUser(UserDetailDto().apply { addressRevision = user.addressRevision; email = " OTHER@test.com " }, user.id!!)
+    }
   }
 }

@@ -2,16 +2,17 @@ package com.tunjicus.utsdpm.services
 
 import com.mailgun.api.v3.MailgunMessagesApi
 import com.mailgun.client.MailgunClient
+import com.mailgun.enums.YesNoHtml
 import com.mailgun.model.message.Message
 import com.tunjicus.utsdpm.configs.AppProperties
 import com.tunjicus.utsdpm.configs.EmailProperties
+import com.tunjicus.utsdpm.models.AccessEmail
 import com.tunjicus.utsdpm.models.DpmReceivedEmail
 import com.tunjicus.utsdpm.models.PointsBalanceEmail
-import com.tunjicus.utsdpm.models.ResetEmail
-import com.tunjicus.utsdpm.models.WelcomeEmail
 import feign.Request
 import feign.Retryer
 import freemarker.template.Configuration
+import java.net.URI
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.CompletableFuture
@@ -26,7 +27,14 @@ import org.springframework.ui.freemarker.FreeMarkerTemplateUtils
 
 fun interface MailTransport {
   fun send(to: String, subject: String, html: String, text: String?)
+  fun sendAccess(to: String, subject: String, html: String, text: String) =
+      send(to, subject, html, text)
 }
+
+// A provider redirect would disclose the token fragment to its tracking server.
+internal fun mailgunAccessMessage(from: String, to: String, subject: String, html: String, text: String): Message =
+    Message.builder().from(from).to(to).subject(subject).html(html).text(text)
+        .tracking(false).trackingClicks(YesNoHtml.NO).trackingOpens(false).build()
 
 @Lazy
 @Profile("!paired")
@@ -45,7 +53,14 @@ class MailgunTransport(
   override fun send(to: String, subject: String, html: String, text: String?) {
     val message = Message.builder().from(emailProperties.from).to(to).subject(subject).html(html)
     if (text != null) message.text(text)
-    val acceptance = mailgunClient.sendMessage(emailProperties.domain, message.build())
+    deliver(message.build())
+  }
+
+  override fun sendAccess(to: String, subject: String, html: String, text: String) =
+      deliver(mailgunAccessMessage(emailProperties.from, to, subject, html, text))
+
+  private fun deliver(message: Message) {
+    val acceptance = mailgunClient.sendMessage(emailProperties.domain, message)
     check(!acceptance?.id.isNullOrBlank()) { "Mail acceptance unconfirmed" }
   }
 }
@@ -102,13 +117,21 @@ class EmailService(
   fun sendPointsEmail(to: String, model: PointsBalanceEmail): CompletableFuture<Void> =
       sendEmail(to, generatePointsBalanceEmail(model), "DPM Points Balance")
 
-  @Async
-  fun sendResetPasswordEmail(to: String, model: ResetEmail): CompletableFuture<Void> =
-      sendEmail(to, generateResetPasswordEmail(model), "Password has been reset")
-
-  @Async
-  fun sendWelcomeEmail(to: String, model: WelcomeEmail): CompletableFuture<Void> =
-      sendEmail(to, generateWelcomeEmail(model), "Welcome to UTS DPM")
+  // Return only when the provider confirms acceptance, under the access worker's locks.
+  fun sendAccess(to: String, setup: Boolean, token: String) {
+    check(to.matches(address)) { "A single recipient address is required" }
+    val origin = URI(home)
+    val loopback = origin.scheme == "http" && origin.host in setOf("localhost", "127.0.0.1", "[::1]")
+    check((origin.scheme == "https" || loopback) && origin.host != null && origin.userInfo == null &&
+        origin.query == null && origin.fragment == null && origin.path == "/") {
+      "Invalid application origin"
+    }
+    val contact = support.takeIf(address::matches) ?: "your manager"
+    val model = AccessEmail(setup, "${home}access#token=$token", contact)
+    val html = FreeMarkerTemplateUtils.processTemplateIntoString(
+        fmConfiguration.getTemplate("access.ftlh"), model)
+    transport.sendAccess(recipient(to), model.subject, html, model.plainText())
+  }
 
   private fun recipient(to: String) =
       if (environment.activeProfiles.contains("local")) emailProperties.override else to
@@ -121,12 +144,4 @@ class EmailService(
   private fun generatePointsBalanceEmail(model: PointsBalanceEmail): String =
       FreeMarkerTemplateUtils.processTemplateIntoString(
           fmConfiguration.getTemplate("points-balance.ftlh"), model.toMap())
-
-  private fun generateWelcomeEmail(model: WelcomeEmail): String =
-      FreeMarkerTemplateUtils.processTemplateIntoString(
-          fmConfiguration.getTemplate("welcome.ftlh"), model.toMap())
-
-  private fun generateResetPasswordEmail(model: ResetEmail): String =
-      FreeMarkerTemplateUtils.processTemplateIntoString(
-          fmConfiguration.getTemplate("reset-password.ftlh"), model.toMap())
 }

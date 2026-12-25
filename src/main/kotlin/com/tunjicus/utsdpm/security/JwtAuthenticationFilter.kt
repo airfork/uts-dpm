@@ -14,8 +14,7 @@ class JwtAuthenticationFilter(
   private val userRepository: UserRepository
 ) : OncePerRequestFilter() {
 
-  override fun shouldNotFilter(request: HttpServletRequest): Boolean =
-    request.method == "POST" && request.pathWithinApplication() == "/api/auth/login"
+  override fun shouldNotFilter(request: HttpServletRequest) = publicAuthPost.matches(request)
 
   override fun doFilterInternal(
     request: HttpServletRequest,
@@ -25,8 +24,11 @@ class JwtAuthenticationFilter(
     val user = request.getHeader("Authorization")
       ?.takeIf { it.startsWith("Bearer ") }
       ?.substring(7)
-      ?.let(jwtProvider::verifiedAccountId)
-      ?.let(userRepository::findByIdAndEnabledTrue)
+      ?.let(jwtProvider::verifiedSession)
+      ?.let { session ->
+        userRepository.findByIdAndEnabledTrue(session.accountId)
+          ?.takeIf { it.credentialRevision == session.credentialRevision }
+      }
 
     if (user != null) {
       if (user.changed != true && !request.isPasswordSetup()) {

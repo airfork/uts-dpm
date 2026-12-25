@@ -1,6 +1,5 @@
 package com.tunjicus.utsdpm.services
 
-import com.tunjicus.utsdpm.configs.AppProperties
 import com.tunjicus.utsdpm.dtos.CreateUserDto
 import com.tunjicus.utsdpm.dtos.GetUserDetailDto
 import com.tunjicus.utsdpm.dtos.UserDetailDto
@@ -9,12 +8,14 @@ import com.tunjicus.utsdpm.entities.User
 import com.tunjicus.utsdpm.enums.RoleName
 import com.tunjicus.utsdpm.exceptions.*
 import com.tunjicus.utsdpm.models.PointsBalanceEmail
-import com.tunjicus.utsdpm.models.ResetEmail
-import com.tunjicus.utsdpm.models.WelcomeEmail
 import com.tunjicus.utsdpm.repositories.UserDpmRepository
 import com.tunjicus.utsdpm.repositories.RoleRepository
 import com.tunjicus.utsdpm.repositories.UserRepository
+import java.security.SecureRandom
+import java.util.Base64
+import org.hibernate.exception.ConstraintViolationException
 import org.slf4j.LoggerFactory
+import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -27,7 +28,7 @@ class UserService(
   private val authService: AuthService,
   private val passwordEncoder: PasswordEncoder,
   private val emailService: EmailService,
-  private val appProperties: AppProperties
+  private val accessService: AccessService
 ) {
 
   fun getAllUserNames(): Collection<UsernameDto> {
@@ -50,7 +51,13 @@ class UserService(
   fun updateUser(dto: UserDetailDto, id: Int) {
     val user = userRepository.findById(id).orElseThrow { UserNotFoundException(id) }
 
-    dto.email?.let { user.username = it.trim() }
+    val email = dto.email?.trim()
+    if (email != null) {
+      if (dto.addressRevision != user.addressRevision || userRepository.lockAddressRevision(id) != dto.addressRevision) {
+        throw StaleAddressException()
+      }
+      if (email != user.username) requireAvailable(email, id)
+    }
     dto.firstname?.let { user.firstname = it.trim() }
     dto.lastname?.let { user.lastname = it.trim() }
     dto.points?.let { user.points = it }
@@ -74,37 +81,56 @@ class UserService(
       user.manager = manager
     }
 
-    userRepository.save(user)
+    // Assign last so no intervening query can flush a competing address change.
+    if (email != null) user.username = email
+    saveProfile(user)
   }
 
   fun getManagers(): Collection<String> = userRepository.findAllManagers()
 
+  @Transactional
   fun createUser(userDto: CreateUserDto) {
     val manager =
       userRepository.findByFullName(userDto.manager ?: "")
         ?: throw NameNotFoundException(userDto.manager ?: "")
-    if (userRepository.existsByUsername(userDto.email!!)) {
-      throw UserAlreadyExistsException()
-    }
+    val email = requireNotNull(userDto.email).trim()
+    requireAvailable(email, null)
 
     val roleName = RoleName.from(userDto.role ?: "")
     val role = if (roleName != null) roleRepository.findByRoleName(roleName) else null
-    val password = generateTempPassword()
+    // Discard the random credential. Only completing setup grants access.
+    val unknown = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32).also(random::nextBytes))
 
     val user =
       User().apply {
-        username = userDto.email?.trim()
+        username = email
         firstname = userDto.firstname?.trim()
         lastname = userDto.lastname?.trim()
         points = 0
         this.manager = manager
         this.role = role
         fullTime = userDto.fullTime
-        this.password = passwordEncoder.encode(password)
+        password = passwordEncoder.encode(unknown)
+        changed = false
       }
 
-    userRepository.save(user)
-    sendWelcomeEmail(user, password)
+    val saved = saveProfile(user)
+    accessService.enqueueSetup(requireNotNull(saved.id))
+  }
+
+  private fun requireAvailable(email: String, exceptId: Int?) {
+    if (userRepository.addressTaken(email, exceptId)) throw UserAlreadyExistsException()
+  }
+
+  // The database trigger serializes writers that passed the same availability check.
+  private fun saveProfile(user: User): User = try {
+    userRepository.saveAndFlush(user)
+  } catch (error: DataIntegrityViolationException) {
+    val violation = error.cause as? ConstraintViolationException
+    if (violation?.sqlState == "23505" && violation.constraintName == "users_username_canonical") {
+      throw UserAlreadyExistsException()
+    }
+    throw error
   }
 
   // resets points of part-timers to 0
@@ -145,39 +171,8 @@ class UserService(
 
   fun sendPointsEmailAll() = userRepository.findAll().forEach { sendPointsEmail(it.id!!) }
 
-  fun resetPassword(id: Int) {
-    val user = userRepository.findById(id).orElseThrow { UserNotFoundException(id) }
-    val password = generateTempPassword()
-
-    user.password = passwordEncoder.encode(password)
-    user.changed = false
-    userRepository.save(user)
-
-    sendPasswordResetEmail(user, password)
-  }
-
-  private fun sendPasswordResetEmail(user: User, password: String) =
-    emailService
-      .sendResetPasswordEmail(
-        user.username!!,
-        ResetEmail(user.firstname!!, password, appProperties.baseUrl)
-      )
-      .thenRun { LOGGER.info("Sent password reset email to ${user.username!!}") }
-
-  private fun sendWelcomeEmail(user: User, password: String) =
-    emailService
-      .sendWelcomeEmail(
-        user.username!!,
-        WelcomeEmail(user.firstname!!, password, appProperties.baseUrl)
-      )
-      .thenRun { LOGGER.info("Sent welcome email to ${user.username!!}") }
-
   companion object {
     private val LOGGER = LoggerFactory.getLogger(UserService::class.java)
-
-    private fun generateTempPassword(): String {
-      val charset = "ABCDEFGHIJKLMNOPQRSTUVWXTZabcdefghiklmnopqrstuvwxyz0123456789"
-      return (1..10).map { charset.random() }.joinToString("")
-    }
+    private val random = SecureRandom()
   }
 }

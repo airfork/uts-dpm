@@ -9,6 +9,7 @@ class UserPrincipal
 private constructor(user: User, private val authorities: MutableCollection<GrantedAuthority>) :
     UserDetails {
   val accountId: Int = requireNotNull(user.id)
+  val credentialRevision: Long = user.credentialRevision
   private val enabled = user.enabled
   private var username: String
   private var password: String

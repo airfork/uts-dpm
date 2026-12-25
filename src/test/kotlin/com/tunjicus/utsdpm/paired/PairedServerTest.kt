@@ -75,15 +75,18 @@ class PairedServerTest {
       jdbc().update("UPDATE users SET points=7 WHERE username='driver@example.invalid'")
       server.context.getBean(EmailService::class.java)
           .sendPointsEmail("driver@example.invalid", PointsBalanceEmail("Ray", "Morgan", 7)).join()
+      server.advanceHour()
       server.restart()
+      assertThat(server.context.getBean(Clock::class.java).instant()).isEqualTo(Instant.parse("2026-12-25T18:00:00Z"))
       assertThat(read("auth/session").statusCode()).isEqualTo(200)
       assertThat(balance()).isEqualTo(7)
       assertThat(server.mail.single().to).isEqualTo("driver@example.invalid")
       server.restart(reset = true)
+      assertThat(server.context.getBean(Clock::class.java).instant()).isEqualTo(Instant.parse("2026-12-25T17:00:00Z"))
       assertThat(balance()).isEqualTo(4)
       assertThat(server.mail).isEmpty()
       assertThat(read("auth/session").statusCode()).isEqualTo(401)
-      jdbc().update("UPDATE paired_fixture SET version=3")
+      jdbc().update("UPDATE paired_fixture SET version=4")
       assertThrows<IllegalStateException> { server.ready() }
     }
   }

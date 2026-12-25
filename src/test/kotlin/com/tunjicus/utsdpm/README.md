@@ -68,7 +68,7 @@ Each test must clean up its data or use `@Transactional`. Tests cannot depend on
 
 ### Mock Consistency
 
-- **EmailService**: Always mocked to prevent real email sending. Tests verify `emailService.sendWelcomeEmail()` or `sendDpmEmail()` calls via `verify()`.
+- **EmailService**: Use mocks or the recording transport to prevent live mail. Account creation verifies `AccessService.enqueueSetup()` and the paired tests exercise the delivery worker.
 - **AuthService**: Tests needing authenticated users must mock `getCurrentUser()`. Use `createUser()` helper to create entity, then stub `authService.getCurrentUser()` to return it.
 - **JwtProvider**: Mocked in service tests (unit tests don't need real crypto). Real JWT generation only in @SpringBootTest integration tests.
 

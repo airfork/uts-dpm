@@ -58,12 +58,14 @@ class UserControllerTest {
     val userDetail =
         GetUserDetailDto(
             email = "test@example.com",
+            addressRevision = 0,
             firstname = "John",
             lastname = "Doe",
             points = 10,
             manager = "Manager Name",
             role = "DRIVER",
             fullTime = true,
+            accessKind = "RESET",
             managers = listOf("Manager Name"))
 
     whenever(userService.findById(1)).thenReturn(userDetail)
@@ -75,6 +77,7 @@ class UserControllerTest {
         .andExpect(jsonPath("$.firstname").value("John"))
         .andExpect(jsonPath("$.lastname").value("Doe"))
         .andExpect(jsonPath("$.points").value(10))
+        .andExpect(jsonPath("$.accessKind").value("RESET"))
 
     verify(userService).findById(1)
   }
@@ -169,9 +172,7 @@ class UserControllerTest {
 
   @Test
   @WithMockUser(roles = ["ADMIN"])
-  fun `should reset user password on GET users by id reset`() {
-    mockMvc.perform(get("/api/users/1/reset")).andExpect(status().isOk)
-
-    verify(userService).resetPassword(1)
+  fun `old password reset GET no longer exists`() {
+    mockMvc.perform(get("/api/users/1/reset")).andExpect(status().isNotFound)
   }
 }

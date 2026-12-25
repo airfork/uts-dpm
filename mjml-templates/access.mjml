@@ -1,0 +1,28 @@
+<mjml lang="en">
+  <mj-head>
+    <mj-title>${subject}</mj-title>
+    <mj-preview>Your UTS DPM account access link.</mj-preview>
+    <mj-attributes>
+      <mj-all font-family="Segoe UI, Arial, sans-serif" />
+      <mj-text font-size="16px" line-height="1.5" color="#232D4B" padding="8px 24px" />
+    </mj-attributes>
+  </mj-head>
+  <mj-body background-color="#EFF4FA" width="560px">
+    <mj-section background-color="#232D4B" border-bottom="3px solid #E57200" padding="4px 0">
+      <mj-column>
+        <mj-text color="#FFFFFF" font-size="18px" font-weight="bold">UTS DPM</mj-text>
+      </mj-column>
+    </mj-section>
+    <mj-section background-color="#FFFFFF" padding="16px 0">
+      <mj-column>
+        <mj-text font-size="21px" font-weight="bold">${subject}</mj-text>
+        <mj-text>${explanation}</mj-text>
+        <mj-text>${expiry}</mj-text>
+        <mj-button align="left" background-color="#232D4B" color="#FFFFFF" border-radius="8px"
+                   font-size="16px" font-weight="bold" padding="16px 24px" inner-padding="14px 24px"
+                   href="${url}">${action}</mj-button>
+        <mj-text>Questions? Contact ${contact}.</mj-text>
+      </mj-column>
+    </mj-section>
+  </mj-body>
+</mjml>

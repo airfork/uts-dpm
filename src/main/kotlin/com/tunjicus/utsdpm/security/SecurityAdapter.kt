@@ -17,6 +17,19 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.security.web.SecurityFilterChain
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter
+import org.springframework.security.web.util.matcher.RequestMatcher
+
+private val publicAuthPaths = setOf(
+  "/api/auth/login",
+  "/api/auth/access/request",
+  "/api/auth/access/check",
+  "/api/auth/access/save"
+)
+
+// The same exact routes must ignore existing credentials and allow anonymous access.
+internal val publicAuthPost = RequestMatcher { request ->
+  request.method == "POST" && request.requestURI.removePrefix(request.contextPath) in publicAuthPaths
+}
 
 @Configuration
 @EnableWebSecurity
@@ -44,7 +57,7 @@ class SecurityAdapter(private val userDetailsService: UserDetailsService) {
         .csrf { it.disable() }
         .authorizeHttpRequests { authorize ->
           authorize
-              .requestMatchers(HttpMethod.POST, "/api/auth/login")
+              .requestMatchers(publicAuthPost)
               .permitAll()
               .requestMatchers(*NO_AUTH_LIST)
               .permitAll()

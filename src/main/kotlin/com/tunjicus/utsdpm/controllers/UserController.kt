@@ -111,6 +111,12 @@ class UserController(private val userService: UserService) {
           responseCode = "404",
           description = "Failed to find user with passed in id",
           content = [Content(schema = Schema(implementation = ExceptionResponse::class))]
+        ),
+        ApiResponse(responseCode = "409", description = "Review the current email before changing it"),
+        ApiResponse(
+          responseCode = "422",
+          description = "The email is already assigned to another account",
+          content = [Content(schema = Schema(implementation = ExceptionResponse::class))]
         )]
   )
   @PatchMapping("/{id}")
@@ -262,35 +268,6 @@ class UserController(private val userService: UserService) {
   @PreAuthorize("hasRole('ADMIN')")
   @GetMapping("/{id}/points")
   fun sendUserPointsEmail(@PathVariable id: Int) = userService.sendPointsEmail(id)
-
-  @Operation(
-    summary = "Resets the user's password and sends them an email",
-    responses =
-      [
-        ApiResponse(
-          responseCode = "200",
-          description = "Password reset and email sent. The email send itself might fail later"
-        ),
-        ApiResponse(
-          responseCode = "401",
-          description = "Unauthorized, need to login",
-          content = [Content(schema = Schema(implementation = SecurityExceptionResponse::class))]
-        ),
-        ApiResponse(
-          responseCode = "403",
-          description = "User does not have the correct permissions to perform this action",
-          content = [Content(schema = Schema(implementation = SecurityExceptionResponse::class))]
-        ),
-        ApiResponse(
-          responseCode = "404",
-          description = "Failed to find a user with the passed in id",
-          content = [Content(schema = Schema(implementation = ExceptionResponse::class))]
-        ),
-      ]
-  )
-  @PreAuthorize("hasRole('ADMIN')")
-  @GetMapping("/{id}/reset")
-  fun resetUserPassword(@PathVariable id: Int) = userService.resetPassword(id)
 
   @Operation(
     summary = "Sends a points balance email to all users",

@@ -9,6 +9,8 @@ import java.io.File
 import java.net.InetAddress
 import java.time.Clock
 import java.time.Instant
+import java.time.ZoneId
+import java.util.concurrent.atomic.AtomicLong
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
@@ -31,12 +33,18 @@ internal fun rejectOverrides(keys: Collection<String>) {
 }
 
 internal data class Delivery(val to: String, val subject: String, val html: String, val text: String?)
+internal class PairedTime(val elapsed: AtomicLong = AtomicLong())
+
 internal class Sink : CopyOnWriteArrayList<Delivery>()
 
 @TestConfiguration(proxyBeanMethods = false)
 internal class PairedConfig {
   @Bean @Primary
-  fun pairedClock(): Clock = Clock.fixed(Instant.parse("2026-12-25T17:00:00Z"), TimeService.ZONE_ID)
+  fun pairedClock(time: PairedTime): Clock = object : Clock() {
+    override fun instant(): Instant = Instant.parse("2026-12-25T17:00:00Z").plusSeconds(time.elapsed.get())
+    override fun getZone(): ZoneId = TimeService.ZONE_ID
+    override fun withZone(zone: ZoneId): Clock = Clock.fixed(instant(), zone)
+  }
 
   @Bean @Primary
   fun recordingTransport(sink: Sink) = MailTransport { to, subject, html, text ->
@@ -56,6 +64,11 @@ internal class PairedServer(private val port: Int = 8080) : AutoCloseable {
   private class Pg : PostgreSQLContainer<Pg>("postgres:16-alpine")
   private val pg = Pg().withDatabaseName("paired").withUsername("paired").withPassword(UUID.randomUUID().toString())
   val mail = Sink()
+  private val time = PairedTime()
+
+  fun advanceHour() {
+    time.elapsed.addAndGet(3600)
+  }
   lateinit var context: ConfigurableApplicationContext
     private set
   private lateinit var secret: String
@@ -81,6 +94,7 @@ internal class PairedServer(private val port: Int = 8080) : AutoCloseable {
         "-f", "/docker-entrypoint-initdb.d/init.sql", "-f", "/tmp/paired.sql")
     check(result.exitCode == 0) { result.stderr }
     mail.clear()
+    time.elapsed.set(0)
   }
 
   private fun boot(reset: Boolean) {
@@ -105,6 +119,7 @@ internal class PairedServer(private val port: Int = 8080) : AutoCloseable {
       require(env.getProperty("app.autogen-mock-enabled") == "true")
       if (reset) seed()
       ctx.beanFactory.registerSingleton("pairedSink", mail)
+      ctx.beanFactory.registerSingleton("pairedTime", time)
     })
     context = app.run()
     ready()
@@ -112,13 +127,14 @@ internal class PairedServer(private val port: Int = 8080) : AutoCloseable {
 
   fun ready() {
     val jdbc = context.getBean(JdbcTemplate::class.java)
-    check(jdbc.queryForObject("SELECT version FROM redesign_schema", Int::class.java) == 2)
-    check(jdbc.queryForObject("SELECT version FROM paired_fixture", Int::class.java) == 2)
+    check(jdbc.queryForObject("SELECT version FROM redesign_schema", Int::class.java) == 3)
+    check(jdbc.queryForObject("SELECT version FROM paired_fixture", Int::class.java) == 3)
   }
 
   // All @Async calls share the single worker. A queued barrier waits for previously submitted mail.
   fun drain() {
     context.getBean(ThreadPoolTaskExecutor::class.java).submit(Runnable {}).get(30, TimeUnit.SECONDS)
+    context.getBean(com.tunjicus.utsdpm.services.AccessService::class.java).drain()
     context.getBean(com.tunjicus.utsdpm.services.ApprovalMailWorker::class.java).drain()
   }
 

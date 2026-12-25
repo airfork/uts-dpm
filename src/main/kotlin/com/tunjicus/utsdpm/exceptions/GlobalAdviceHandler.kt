@@ -57,6 +57,10 @@ class GlobalAdviceHandler(private val request: HttpServletRequest) {
     return createExceptionResponse(HttpStatus.INTERNAL_SERVER_ERROR, ex.localizedMessage)
   }
 
+  @ExceptionHandler(StaleAddressException::class)
+  fun handleStaleAddress(ex: StaleAddressException): ResponseEntity<ExceptionResponse> =
+      createExceptionResponse(HttpStatus.CONFLICT, ex.localizedMessage)
+
   @ExceptionHandler(AutoSubmitAlreadyCalledException::class)
   fun handleAutoSubmitAlreadyCalledException(
       ex: AutoSubmitAlreadyCalledException

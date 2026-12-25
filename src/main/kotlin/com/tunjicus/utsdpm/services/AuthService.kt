@@ -43,7 +43,10 @@ class AuthService(
     val principal = authentication.principal as? UserPrincipal
       ?: throw UsernameNotFoundException("Missing account identity")
     return userRepository.findByIdAndEnabledTrue(principal.accountId)
-      ?.takeIf { it.currentRole() == getRole(authentication.authorities) }
+      ?.takeIf {
+        it.credentialRevision == principal.credentialRevision &&
+          it.currentRole() == getRole(authentication.authorities)
+      }
       ?: throw UsernameNotFoundException("Account or permissions changed")
   }
 
@@ -75,6 +78,9 @@ class AuthService(
       throw PasswordChangeException("New password cannot match the current password")
     }
 
+    if (!validNewPassword(dto.newPassword!!)) {
+      throw PasswordChangeException("Choose a valid new password")
+    }
     val newHash = requireNotNull(passwordEncoder.encode(dto.newPassword!!))
     val updated = userRepository.completePasswordSetup(
       currentUser.id!!, currentUser.revision, currentUser.password!!, newHash
@@ -91,3 +97,10 @@ class AuthService(
     }
   }
 }
+
+// Count characters for the minimum and encoded bytes for BCrypt's input limit.
+// Never truncate a password or silently replace malformed Unicode.
+internal fun validNewPassword(password: String): Boolean =
+    password.length <= 72 && password.isNotBlank() &&
+        password.codePointCount(0, password.length) >= 8 &&
+        Charsets.UTF_8.newEncoder().canEncode(password) && password.encodeToByteArray().size <= 72
