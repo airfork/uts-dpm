@@ -47,6 +47,7 @@ class PairedServerTest {
   fun restartPreservesStateAndResetRebuildsIt() {
     PairedServer(port = 0).use { server ->
       server.start()
+      assertThat(server.status()).isEqualTo(mapOf("schema" to 9, "fixture" to 9, "mail" to 0))
       fun jdbc() = server.context.getBean(JdbcTemplate::class.java)
       fun balance() = jdbc().queryForObject("SELECT points FROM users WHERE username='driver@example.invalid'", Int::class.java)
       assertThat(balance()).isEqualTo(4)

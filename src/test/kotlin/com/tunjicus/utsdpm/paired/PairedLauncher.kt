@@ -52,7 +52,7 @@ fun main(args: Array<String>) {
           val reply = when (command) {
             "mail" -> ObjectMapper().writeValueAsString(server.mail)
             "facts" -> ObjectMapper().writeValueAsString(server.facts())
-            else -> """{"schema":8,"fixture":8,"mail":${server.mail.size}}"""
+            else -> ObjectMapper().writeValueAsString(server.status())
           }
           Channels.newWriter(client, Charsets.UTF_8).apply { write(reply); flush() }
           if (command == "stop") return

@@ -72,7 +72,7 @@ continuing. These old reads do not return a profile or fetch shifts.
 
 ## Reviewed catalog and daily AutoGen batch
 
-Use schema 8 with the matching frontend. Stop old writers before upgrading. See [paired verification](docs/paired.md) for an isolated environment. The old catalog PUT and direct AutoGen submit routes are retired.
+Use schema 9 with the matching frontend. Password recovery and invitation resends require migration 014. Stop old writers before upgrading. See [paired verification](docs/paired.md) for an isolated environment. The old catalog PUT and direct AutoGen submit routes are retired.
 
 - Admins review the catalog at `GET /api/dpms/catalog`. The original catalog and draft are checked again at commit. Manual entry keeps using `GET /api/dpms/list`.
 - Staff review the current Eastern day at `GET /api/autogen/preview`. The service fetches shifts again before registration and execution, outside the transaction. The remote feed can still change after its final response. The database transaction checks the catalog, links, current permissions and day, then commits the exact reviewed records together.

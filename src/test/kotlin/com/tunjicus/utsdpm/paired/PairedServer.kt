@@ -192,10 +192,12 @@ internal class PairedServer(
     ready()
   }
 
+  fun status() = mapOf("schema" to SCHEMA_VERSION, "fixture" to FIXTURE_VERSION, "mail" to mail.size)
+
   fun ready() {
     val jdbc = context.getBean(JdbcTemplate::class.java)
-    check(jdbc.queryForObject("SELECT version FROM redesign_schema", Int::class.java) == 9)
-    check(jdbc.queryForObject("SELECT version FROM paired_fixture", Int::class.java) == 9)
+    check(jdbc.queryForObject("SELECT version FROM redesign_schema", Int::class.java) == SCHEMA_VERSION)
+    check(jdbc.queryForObject("SELECT version FROM paired_fixture", Int::class.java) == FIXTURE_VERSION)
   }
 
   // All @Async calls share the single worker. A queued barrier waits for previously submitted mail.
@@ -232,3 +234,6 @@ internal class PairedServer(
     }
   }
 }
+
+private const val SCHEMA_VERSION = 9
+private const val FIXTURE_VERSION = 9
