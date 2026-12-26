@@ -66,6 +66,19 @@ class RealShiftProviderTest {
   }
 
   @Test
+  fun rejectsInvalidBytesInTheDeclaredCharset() {
+    val body = """{"AssignedShiftList":[{
+      "PUBLISHED":"Y","FIRST_NAME":"Lee","LAST_NAME":"Example","POSITION_NAME":"[6]",
+      "START_DATE":"12/25/2026","END_DATE":"12/25/2026","START_TIME":"8am","END_TIME":"10am",
+      "DESCRIPTION":"OFF {café}","COLOR_ID":"14","SHIFT_ID":"1","W2W_EMPLOYEE_ID":"2"
+    }]}"""
+    // A single Latin-1 byte isn't valid UTF-8. Do not write a replacement character into notes.
+    val bytes = body.toByteArray(Charsets.ISO_8859_1)
+    val response = bytes.toResponseBody("application/json; charset=utf-8".toMediaType())
+    assertThatThrownBy { readSyntheticShifts(response) }.isInstanceOf(AutogenException::class.java)
+  }
+
+  @Test
   fun honorsTheCharsetDeclaredByTheFeed() {
     val body = """{"AssignedShiftList":[{
       "PUBLISHED":"Y","FIRST_NAME":"José","LAST_NAME":"Muñoz","POSITION_NAME":"[6]",

@@ -11,6 +11,7 @@ import com.tunjicus.utsdpm.exceptions.AutogenException
 import com.tunjicus.utsdpm.models.AssignedShifts
 import com.tunjicus.utsdpm.models.Shift
 import java.io.IOException
+import java.io.InputStreamReader
 import java.time.format.DateTimeFormatter
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -48,9 +49,15 @@ class RealShiftProvider(
     try {
       client.newCall(request).execute().use { response ->
         if (!response.isSuccessful) throw AutogenException("Assigned shifts unavailable")
-        // Decode with the declared charset. Jackson only detects Unicode encodings in raw bytes.
-        val feed = reader.readValue<AssignedShifts?>(response.body.charStream())
-            ?: throw AutogenException("Missing shift list")
+        // Keep Jackson's Unicode detection for the default JSON encoding.
+        // A strict decoder rejects bad bytes instead of changing a driver's name or notes.
+        val charset = response.body.contentType()?.charset() ?: Charsets.UTF_8
+        val stream = response.body.byteStream()
+        val feed = if (charset == Charsets.UTF_8) {
+          reader.readValue<AssignedShifts?>(stream)
+        } else {
+          reader.readValue<AssignedShifts?>(InputStreamReader(stream, charset.newDecoder()))
+        } ?: throw AutogenException("Missing shift list")
         return feed.shifts.requireNoNulls()
       }
     } catch (_: IOException) {
