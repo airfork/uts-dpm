@@ -9,22 +9,26 @@ import com.tunjicus.utsdpm.models.Shift
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
+import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 
 // An application interceptor always returns a synthetic response, before DNS or transport.
-internal fun readSyntheticShifts(body: String, code: Int = 200): List<Shift> {
+internal fun readSyntheticShifts(body: String, code: Int = 200) = readSyntheticShifts(body.toResponseBody(), code)
+
+internal fun readSyntheticShifts(body: ResponseBody, code: Int = 200): List<Shift> {
   val mapper = jacksonObjectMapper().disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
   val client = OkHttpClient.Builder().addInterceptor { call ->
     assertThat(call.request().url.queryParameter("start_date")).isEqualTo("12/25/2026")
     assertThat(call.request().url.queryParameter("end_date")).isEqualTo("12/25/2026")
     Response.Builder().request(call.request()).protocol(Protocol.HTTP_1_1).code(code)
-        .message("Synthetic").body(body.toResponseBody()).build()
+        .message("Synthetic").body(body).build()
   }.build()
   val clock = Clock.fixed(Instant.parse("2026-12-26T03:00:00Z"), ZoneOffset.UTC)
   return RealShiftProvider(AppProperties("", "", "", "fixture", ""), mapper, clock, client)
@@ -58,6 +62,20 @@ class RealShiftProviderTest {
     for (bad in listOf(body.replace("OFF", "BAD\\u0000"), body.replace("null", "true"),
         body.replace("null", "12.7"))) {
       assertThatThrownBy { readSyntheticShifts(bad) }.isInstanceOf(AutogenException::class.java)
+    }
+  }
+
+  @Test
+  fun honorsTheCharsetDeclaredByTheFeed() {
+    val body = """{"AssignedShiftList":[{
+      "PUBLISHED":"Y","FIRST_NAME":"José","LAST_NAME":"Muñoz","POSITION_NAME":"[6]",
+      "START_DATE":"12/25/2026","END_DATE":"12/25/2026","START_TIME":"8am","END_TIME":"10am",
+      "DESCRIPTION":"OFF","COLOR_ID":"14","SHIFT_ID":"1","W2W_EMPLOYEE_ID":"2"
+    }]}"""
+    for (charset in listOf("utf-8", "iso-8859-1", "windows-1252")) {
+      // The media type both encodes the synthetic body and declares its charset.
+      val shift = readSyntheticShifts(body.toResponseBody("application/json; charset=$charset".toMediaType())).single()
+      assertThat(shift.firstName to shift.lastName).describedAs(charset).isEqualTo("José" to "Muñoz")
     }
   }
 

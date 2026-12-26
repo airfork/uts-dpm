@@ -42,6 +42,7 @@ Authorized legacy reads of `GET /api/autogen` and `GET /api/users/{id}` return H
 | `app.w2wKey` | When2Work API key |
 | `app.jwt.*` | JWT settings |
 | `app.email.*` | Email settings |
+| `app.email.support` | Fallback contact for DPM and balance mail. Without it, mail for a driver with no eligible manager is not sent |
 
 ### Profiles
 

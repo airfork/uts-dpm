@@ -120,6 +120,23 @@ class ApprovalMailTest {
   }
 
   @Test
+  fun paddedLegacyAddressesStillReceiveNoticesAndNameTheirManager() {
+    PairedServer(port = 0).use { server ->
+      server.start()
+      synchronized(server.worker) {
+        server.db.update("update users set username=' driver@example.invalid ' where id=8")
+        server.db.update("update users set username='manager@example.invalid ' where id=4")
+        server.approve(781, 1)
+        server.worker.drain()
+        assertThat(server.status(781)).isEqualTo("ACCEPTED")
+        val message = server.mail.single()
+        assertThat(message.to).isEqualTo("driver@example.invalid")
+        assertThat(message.text).contains("Morgan Brooks · manager@example.invalid.")
+      }
+    }
+  }
+
+  @Test
   fun scheduledDeliveryUsesFrozenTypeAndResumesPendingWorkAfterRestart() {
     PairedServer(port = 0).use { server ->
       server.start()

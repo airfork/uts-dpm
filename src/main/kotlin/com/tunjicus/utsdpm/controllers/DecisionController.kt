@@ -8,6 +8,7 @@ import com.tunjicus.utsdpm.services.SubmissionReceiptService
 import java.util.UUID
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
+import org.springframework.http.converter.HttpMessageNotReadableException
 import org.springframework.security.access.prepost.PreAuthorize
 import org.springframework.web.bind.annotation.*
 
@@ -40,7 +41,7 @@ class DecisionController(private val auth: AuthService, private val service: Sub
       if (service.acknowledge(owner(), id, allowReversal = false)) ResponseEntity.noContent().build()
       else ResponseEntity.status(HttpStatus.CONFLICT).build()
 
-  @ExceptionHandler(IllegalArgumentException::class)
+  @ExceptionHandler(IllegalArgumentException::class, HttpMessageNotReadableException::class)
   @ResponseStatus(HttpStatus.BAD_REQUEST)
   fun invalid() {}
 

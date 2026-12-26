@@ -71,10 +71,10 @@ class MailOutboxService(
     if (active.isEmpty()) return null
 
     return db.query("""
-        select u.username, m.event_id, m.recipient_id, m.decision, e.adjustment,
+        select trim(u.username) as username, m.event_id, m.recipient_id, m.decision, e.adjustment,
                d.type_name, d.date, d.block, d.created_at,
                trim(manager.firstname || ' ' || manager.lastname) as manager_name,
-               manager.username as manager_email
+               trim(manager.username) as manager_email
         from mail_outbox m
         join decision_effects e using (event_id, recipient_id, decision)
         join users u on u.id=m.recipient_id

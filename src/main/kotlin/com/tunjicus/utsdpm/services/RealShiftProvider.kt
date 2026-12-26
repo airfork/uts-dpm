@@ -48,7 +48,8 @@ class RealShiftProvider(
     try {
       client.newCall(request).execute().use { response ->
         if (!response.isSuccessful) throw AutogenException("Assigned shifts unavailable")
-        val feed = reader.readValue<AssignedShifts?>(response.body.byteStream())
+        // Decode with the declared charset. Jackson only detects Unicode encodings in raw bytes.
+        val feed = reader.readValue<AssignedShifts?>(response.body.charStream())
             ?: throw AutogenException("Missing shift list")
         return feed.shifts.requireNoNulls()
       }

@@ -107,6 +107,13 @@ amount stays blank. DPMs include all statuses and cannot be summed as balances.
   time between chunks and Tomcat uses a server-wide ten-second connection timeout.
   Rehearse slow clients and peak memory on the target instance before rollout.
 
+## Mail support contact
+
+Set `app.email.support` to a staffed address before opening production. It is empty by default.
+DPM notices and balance emails name the recipient's manager. They use this address when that
+manager is disabled or no longer has a manager or admin role. Without either contact, a DPM
+notice stays `UNCONFIRMED` and is never retried, and a balance email is `HELD`.
+
 ## AutoGen mock mode
 
 The autogen endpoint can operate in mock mode for local development, bypassing When2Work API calls.
