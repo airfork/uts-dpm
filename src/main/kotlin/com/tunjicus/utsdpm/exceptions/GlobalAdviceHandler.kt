@@ -41,7 +41,6 @@ class GlobalAdviceHandler(private val request: HttpServletRequest) {
   }
 
   @ExceptionHandler(
-      InvalidDataGenDateException::class,
       UserRoleNotFoundException::class,
       ManagerNotFoundException::class)
   fun handleBadRequestExceptions(ex: RuntimeException): ResponseEntity<ExceptionResponse> {

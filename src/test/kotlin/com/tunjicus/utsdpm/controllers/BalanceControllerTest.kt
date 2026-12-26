@@ -12,7 +12,6 @@ import java.util.UUID
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import org.apache.poi.xssf.usermodel.XSSFWorkbook
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.*
 import org.springframework.jdbc.core.JdbcTemplate
@@ -204,18 +203,15 @@ class BalanceControllerTest {
 
   private fun assertReportedStatuses(first: String, second: String) {
     val legacy = request("dpms/user/8")["content"].associate { it["block"].asText() to it["status"].asText() }
-    val port = server.context.environment.getRequiredProperty("local.server.port")
-    val download = HttpRequest.newBuilder(URI("http://127.0.0.1:$port/api/datagen/dpms"))
-        .header("Authorization", "Bearer $admin").build()
-    val response = client.send(download, HttpResponse.BodyHandlers.ofByteArray())
-    assertThat(response.statusCode()).isEqualTo(200)
-    val exported = XSSFWorkbook(response.body().inputStream()).use { book ->
+    val exported = server.reviewedWorkbook(client, admin)!!.use { book ->
       book.getSheet("DPMs").drop(1).filter { it.getCell(0).stringCellValue == "Ray" }
           .associate { it.getCell(2).stringCellValue to it.getCell(10).stringCellValue }
     }
     val expected = mapOf("EB1" to first, "EB2" to second)
-    assertThat(mapOf("legacy" to legacy, "xlsx" to exported))
-        .isEqualTo(mapOf("legacy" to expected, "xlsx" to expected))
+    assertThat(legacy).isEqualTo(expected)
+    assertThat(exported).isEqualTo(expected.mapValues { (_, status) ->
+      if (status == "Pending") "Not looked at" else status
+    })
   }
 
   private fun assertImpact(path: String, before: Int, delta: Int, after: Int): JsonNode {

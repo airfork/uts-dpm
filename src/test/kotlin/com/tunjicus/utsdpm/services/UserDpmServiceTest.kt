@@ -7,7 +7,6 @@ import com.tunjicus.utsdpm.entities.UserDpm
 import com.tunjicus.utsdpm.enums.RoleName
 import com.tunjicus.utsdpm.exceptions.UserNotAuthorizedException
 import jakarta.transaction.Transactional
-import org.apache.poi.xssf.usermodel.XSSFWorkbook
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
@@ -16,13 +15,11 @@ import org.junit.jupiter.api.assertThrows
 import org.mockito.kotlin.whenever
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.test.context.bean.override.mockito.MockitoBean
-import java.io.File
 import java.time.LocalDate
 import java.time.LocalTime
 
 class UserDpmServiceTest : BaseIntegrationTest() {
   @Autowired private lateinit var userDpmService: UserDpmService
-  @Autowired private lateinit var dataGenService: DataGenService
   @MockitoBean private lateinit var authService: AuthService
 
   @BeforeEach
@@ -78,7 +75,7 @@ class UserDpmServiceTest : BaseIntegrationTest() {
 
   @Test
   @Transactional
-  fun `detached submissions retain the original author in detail approvals and XLSX`() {
+  fun `detached submissions retain the original author in detail and approvals`() {
     val recipient = userRepository.findByUsername("driver@test.com")!!
     val author = createUser("Original", "Author", "author@test.com", recipient.role!!)
     val submission = UserDpm().apply {
@@ -104,16 +101,6 @@ class UserDpmServiceTest : BaseIntegrationTest() {
     assertThat(stored.authorId).isEqualTo(author.id)
     assertThat(userDpmService.getAll(recipient.id!!, 0, 10).single().createdBy).isEqualTo("Original Author")
     assertThat(userDpmService.getUnapprovedDpms(0, 10).single().createdBy).isEqualTo("Original Author")
-    val export = File(dataGenService.generateDpmSpreadSheet(null, null))
-    try {
-      XSSFWorkbook(export).use { workbook ->
-        val sheet = workbook.getSheet("DPMs")
-        val by = sheet.getRow(0).single { it.stringCellValue == "Created By" }.columnIndex
-        assertThat(sheet.drop(1).single().getCell(by).stringCellValue).isEqualTo("Original Author")
-      }
-    } finally {
-      export.delete()
-    }
   }
 
   @Test

@@ -67,12 +67,40 @@ Tests use Testcontainers with PostgreSQL. Docker must be running.
 
 ## Reviewed catalog and daily AutoGen batch
 
-Use schema 7 with the matching frontend. Stop old writers before upgrading. See [paired verification](docs/paired.md) for an isolated environment. The old catalog PUT and direct AutoGen submit routes are retired.
+Use schema 8 with the matching frontend. Stop old writers before upgrading. See [paired verification](docs/paired.md) for an isolated environment. The old catalog PUT and direct AutoGen submit routes are retired.
 
 - Admins review the catalog at `GET /api/dpms/catalog`. The original catalog and draft are checked again at commit. Manual entry keeps using `GET /api/dpms/list`.
 - Staff review the current Eastern day at `GET /api/autogen`. The service fetches shifts again before registration and execution, outside the transaction. The remote feed can still change after its final response. The database transaction checks the catalog, links, current permissions and day, then commits the exact reviewed records together.
 - Both resources use `POST /requests` for registration, then `POST /requests/{id}/execute` or `/cancel` under that resource. Resolve interrupted work through `GET /requests` and `GET /requests/{id}`. Only retry the same request and input. Acknowledge a terminal result with `POST /requests/{id}/ack`.
 - Old markers and days whose snapshot was removed with a recipient still block another batch. Source shift IDs remain reserved within the company even across day changes. Only confirmed employee links are reused. A different person with the same name still requires confirmation.
+
+## Reviewed Excel reports
+
+Use `POST /api/datagen/preview` with `{"report":"USERS"}` or a DPM filter such as
+`{"report":"DPMS","basis":"CREATED","range":"LAST_30"}`. The other basis is
+`SERVICE`. Ranges include `THIS_MONTH` through today, `LAST_MONTH`, `ALL` and
+`CUSTOM` with at least one inclusive ISO day (`from` or `to`). Presets use Eastern
+calendar days. Admins and analysts see all users. Managers see their current roster.
+
+Send the returned `snapshotId` and exact `filter` to `POST /api/datagen/download`.
+Old GETs for `dpms` and `users` are retired. The XLSX retains header positions
+and adds text account IDs at the right. Points are signed numbers. An unknown
+amount stays blank. DPMs include all statuses and cannot be summed as balances.
+
+- A preview freezes the entire authorized result for up to five minutes. No report
+  rows are persisted. Each process keeps up to 128 previews with estimated limits
+  of 32 MiB per preview and 64 MiB total. Use one process or route both requests
+  to the same instance. Restart, eviction, expiration or a changed scope can
+  return 409. Refresh and review again before downloading.
+- Each process allows two concurrent captures and one download. A 503 means retry
+  later. A 422 means the report exceeds a limit, including Excel cell limits or
+  the 16 MiB workbook cap. The server never returns a truncated report.
+- Schema 8 tracks access changes, transfers and record erasure. Workbook generation
+  runs outside a transaction. Final authorization holds the writer advisory lock
+  and a SHARE lock on users through response flush. Writes may briefly wait.
+  Lock acquisition has a five-second timeout per statement. Output checks elapsed
+  time between chunks and Tomcat uses a server-wide ten-second connection timeout.
+  Rehearse slow clients and peak memory on the target instance before rollout.
 
 ## AutoGen mock mode
 

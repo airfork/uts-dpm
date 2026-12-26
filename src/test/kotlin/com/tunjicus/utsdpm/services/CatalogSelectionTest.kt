@@ -4,12 +4,16 @@ import com.tunjicus.utsdpm.dtos.ApprovalDpmDto
 import com.tunjicus.utsdpm.dtos.DpmDetailDto
 import com.tunjicus.utsdpm.dtos.HomeDpmDto
 import com.tunjicus.utsdpm.dtos.PostDpmDto
-import com.tunjicus.utsdpm.models.excel.DpmRow
+import com.tunjicus.utsdpm.dtos.ReportFilter
 import com.tunjicus.utsdpm.repositories.UserDpmRepository
 import com.tunjicus.utsdpm.exceptions.DpmNotFoundException
 import com.tunjicus.utsdpm.repositories.UserRepository
+import com.tunjicus.utsdpm.security.UserPrincipal
 import java.io.File
 import java.sql.SQLException
+import java.time.Instant
+import java.util.UUID
+import org.apache.poi.xssf.usermodel.XSSFWorkbook
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -52,11 +56,13 @@ class CatalogSelectionTest {
   @Autowired lateinit var catalog: DpmService
   @Autowired lateinit var users: UserRepository
   @Autowired lateinit var events: UserDpmRepository
+  @Autowired lateinit var reports: ReportQuery
+  @Autowired lateinit var workbook: ReportWorkbook
   @MockitoBean lateinit var auth: AuthService
 
   @Test
   fun `compatibility views and exports keep the same recorded labels after catalog changes`() {
-    transactions.executeWithoutResult { tx ->
+    val (original, rows) = transactions.execute { tx ->
       tx.setRollbackOnly()
       val original = db.queryForObject("select name from dpms where dpm_id=3", String::class.java)
       db.update("update users set firstname='Original', lastname='Author' where id=1")
@@ -73,7 +79,14 @@ class CatalogSelectionTest {
       assertThat(HomeDpmDto.from(event).type).isEqualTo(original)
       assertThat(DpmDetailDto.from(event).type).isEqualTo(original)
       assertThat(DpmDetailDto.from(event).createdBy).isEqualTo("Original Author")
-      assertThat(DpmRow(event).getRow()).contains(original, "Original Author").doesNotContain("Renamed")
+      val owner = UserPrincipal.fromUser(users.findByIdAndEnabledTrue(1)!!)
+      val filter = ReportFilter("DPMS", "CREATED", "ALL")
+      original to reports.capture(owner, UUID.randomUUID(), filter, Instant.now()).rows
+    }!!
+    XSSFWorkbook(workbook.generate("DPMS", rows).inputStream()).use { book ->
+      val row = book.getSheetAt(0).getRow(1)
+      assertThat(row.getCell(7).stringCellValue).isEqualTo(original).isNotEqualTo("Renamed")
+      assertThat(row.getCell(12).stringCellValue).isEqualTo("Original Author")
     }
   }
 

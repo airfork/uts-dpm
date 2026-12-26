@@ -15,7 +15,6 @@ import java.util.UUID
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import org.apache.poi.xssf.usermodel.XSSFWorkbook
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.*
 import org.springframework.jdbc.core.JdbcTemplate
@@ -330,10 +329,9 @@ class AdminJobControllerTest {
     assertThat(history.map { it["authorId"].intValue() }).containsExactly(4, 4)
     assertThat(history.map { it["authorName"].asText() }).containsExactly("Morgan Brooks", "Morgan Brooks")
     assertThat(history.single { it["id"].intValue() == 2 }["decisions"].single()["actorId"].intValue()).isEqualTo(4)
-    val xlsx = client.send(http("datagen/dpms", replacement).build(), HttpResponse.BodyHandlers.ofByteArray())
-    assertThat(xlsx.statusCode()).isEqualTo(200)
-    XSSFWorkbook(xlsx.body().inputStream()).use { book ->
+    server.reviewedWorkbook(client, replacement)!!.use { book ->
       val rows = book.getSheet("DPMs").drop(1).filter { it.getCell(0).stringCellValue == "Ray" }
+      assertThat(rows.map { it.getCell(14).stringCellValue }).containsExactly("4", "4")
       assertThat(rows.map { it.getCell(12).stringCellValue }).containsExactly("Morgan Brooks", "Morgan Brooks")
     }
     server.drain()

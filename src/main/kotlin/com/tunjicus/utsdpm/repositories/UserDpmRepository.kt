@@ -47,10 +47,5 @@ interface UserDpmRepository :
       nativeQuery = true)
   fun getUnapprovedDpms(managerId: Int, pageable: Pageable): Page<UserDpm>
 
-  fun findAllByCreatedAtAfterAndCreatedAtBeforeOrderByCreatedAtDesc(
-      after: ZonedDateTime,
-      before: ZonedDateTime
-  ): Collection<UserDpm>
-
   fun findAllByUserOrderByCreatedAtDesc(user: User, pageable: Pageable): Page<UserDpm>
 }

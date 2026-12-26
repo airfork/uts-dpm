@@ -11,7 +11,6 @@ import java.util.UUID
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import org.apache.poi.xssf.usermodel.XSSFWorkbook
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.*
 import org.springframework.jdbc.core.JdbcTemplate
@@ -79,24 +78,21 @@ class TransferControllerTest {
   fun freshManagerDownloadsFollowTheTransferIncludingEarlierRecords() {
     val old = token("manager@example.invalid")
     val next = token("manager2@example.invalid")
-    fun countRay(token: String, resource: String, firstNameColumn: Int): Int {
-      val port = server.context.environment.getRequiredProperty("local.server.port")
-      val request = HttpRequest.newBuilder(URI("http://127.0.0.1:$port/api/datagen/$resource"))
-          .header("Authorization", "Bearer $token").build()
-      val response = client.send(request, HttpResponse.BodyHandlers.ofByteArray())
-      assertThat(response.statusCode()).isEqualTo(200)
-      return XSSFWorkbook(response.body().inputStream()).use { book ->
-        book.getSheetAt(0).drop(1).count { it.getCell(firstNameColumn).stringCellValue == "Ray" }
-      }
-    }
+    fun countRay(token: String, filter: String, firstNameColumn: Int) =
+        server.reviewedWorkbook(client, token, filter)?.use { book ->
+          book.getSheetAt(0).drop(1).count { it.getCell(firstNameColumn).stringCellValue == "Ray" }
+        } ?: 0
     fun checkScope(current: String, other: String) {
-      assertThat(countRay(current, "users", 1)).isEqualTo(1)
-      assertThat(countRay(other, "users", 1)).isZero()
-      assertThat(countRay(current, "dpms", 0)).isEqualTo(2)
-      assertThat(countRay(other, "dpms", 0)).isZero()
+      assertThat(countRay(current, USERS, 1)).isEqualTo(1)
+      assertThat(countRay(other, USERS, 1)).isZero()
+      assertThat(countRay(current, ALL_DPMS, 0)).isEqualTo(2)
+      assertThat(countRay(other, ALL_DPMS, 0)).isZero()
     }
+    val api = ReportHttp(server, client)
+    val reviewed = listOf(USERS, ALL_DPMS).map { api.preview(old, it) }
     checkScope(old, next)
     assertThat(execute(register(input()))).isEqualTo("APPLIED")
+    reviewed.forEach { api.rejected(api.download(old, it), 409) }
     checkScope(next, old)
   }
 

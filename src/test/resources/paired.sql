@@ -2,7 +2,7 @@ BEGIN;
 -- Validate the actual install before adding any test-only rows.
 DO $$
 BEGIN
-  IF (SELECT version FROM redesign_schema) IS DISTINCT FROM 7 THEN
+  IF (SELECT version FROM redesign_schema) IS DISTINCT FROM 8 THEN
     RAISE EXCEPTION 'Unexpected redesign schema';
   END IF;
 END $$;
@@ -56,5 +56,5 @@ FROM generate_series(10,21) n;
 SELECT setval(pg_get_serial_sequence('user_dpms', 'user_dpm_id'), 21);
 
 CREATE TABLE paired_fixture (version integer PRIMARY KEY);
-INSERT INTO paired_fixture VALUES (7);
+INSERT INTO paired_fixture VALUES (8);
 COMMIT;

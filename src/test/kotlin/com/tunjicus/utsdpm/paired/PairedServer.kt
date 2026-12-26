@@ -111,7 +111,7 @@ internal class SyntheticFeed {
   }
 }
 
-internal class PairedServer(private val port: Int = 8080) : AutoCloseable {
+internal class PairedServer(private val port: Int = 8080, private vararg val testConfigs: Class<*>) : AutoCloseable {
   private class Pg : PostgreSQLContainer<Pg>("postgres:16-alpine")
   private val pg = Pg().withDatabaseName("paired").withUsername("paired").withPassword(UUID.randomUUID().toString())
   val mail = Sink()
@@ -166,7 +166,7 @@ internal class PairedServer(private val port: Int = 8080) : AutoCloseable {
         "spring.datasource.username" to pg.username,
         "spring.datasource.password" to pg.password,
         "server.port" to port.toString())
-    val app = SpringApplication(UtsDpmBackendApplication::class.java, PairedConfig::class.java)
+    val app = SpringApplication(UtsDpmBackendApplication::class.java, PairedConfig::class.java, *testConfigs)
     app.setDefaultProperties(pinned)
     app.addInitializers({ ctx ->
       val env = ctx.environment
@@ -186,8 +186,8 @@ internal class PairedServer(private val port: Int = 8080) : AutoCloseable {
 
   fun ready() {
     val jdbc = context.getBean(JdbcTemplate::class.java)
-    check(jdbc.queryForObject("SELECT version FROM redesign_schema", Int::class.java) == 7)
-    check(jdbc.queryForObject("SELECT version FROM paired_fixture", Int::class.java) == 7)
+    check(jdbc.queryForObject("SELECT version FROM redesign_schema", Int::class.java) == 8)
+    check(jdbc.queryForObject("SELECT version FROM paired_fixture", Int::class.java) == 8)
   }
 
   // All @Async calls share the single worker. A queued barrier waits for previously submitted mail.
