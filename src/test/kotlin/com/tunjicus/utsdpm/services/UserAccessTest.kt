@@ -5,6 +5,9 @@ import com.tunjicus.utsdpm.dtos.UserDetailDto
 import com.tunjicus.utsdpm.exceptions.UserAlreadyExistsException
 import com.tunjicus.utsdpm.paired.PairedServer
 import com.tunjicus.utsdpm.repositories.UserRepository
+import com.tunjicus.utsdpm.security.UserPrincipal
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken
+import org.springframework.security.core.context.SecurityContextHolder
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import org.assertj.core.api.Assertions.assertThat
@@ -14,6 +17,18 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.transaction.support.TransactionTemplate
 
 class UserAccessTest {
+  private fun <T> asAdmin(server: PairedServer, block: () -> T): T {
+    val admin = server.context.getBean(UserRepository::class.java).findByIdAndEnabledTrue(1)!!
+    val principal = UserPrincipal.fromUser(admin)
+    SecurityContextHolder.getContext().authentication =
+        UsernamePasswordAuthenticationToken(principal, null, principal.authorities)
+    return try {
+      block()
+    } finally {
+      SecurityContextHolder.clearContext()
+    }
+  }
+
   @Test
   fun onlyCommittedAccountsReceiveAnOptionalSetupInvitation() {
     PairedServer(port = 0).use { server ->
@@ -25,11 +40,11 @@ class UserAccessTest {
         email = "new@example.invalid"
         firstname = "New"
         lastname = "Driver"
-        manager = "Morgan Brooks"
+        managerId = 4
         role = "Driver"
       }
       tx.executeWithoutResult {
-        users.createUser(dto)
+        asAdmin(server) { users.createUser(dto) }
         assertThat(db.queryForObject("select status from access_links", String::class.java)).isEqualTo("PENDING")
         it.setRollbackOnly()
       }
@@ -37,7 +52,7 @@ class UserAccessTest {
       assertThat(server.mail).isEmpty()
       assertThat(db.queryForObject("select count(*) from access_links", Int::class.java)).isZero()
 
-      users.createUser(dto)
+      asAdmin(server) { users.createUser(dto) }
       server.drain()
       val welcome = server.mail.single()
       assertThat(welcome.to).isEqualTo(dto.email)
@@ -68,9 +83,9 @@ class UserAccessTest {
           val original = repository.findById(8).orElseThrow()
           assertThat(original.username).isEqualTo(stale)
           CompletableFuture.runAsync {
-            users.updateUser(UserDetailDto().apply { addressRevision = 0; email = current }, 8)
+            asAdmin(server) { users.updateUser(UserDetailDto().apply { addressRevision = 0; email = current }, 8) }
           }.get(10, TimeUnit.SECONDS)
-          users.updateUser(UserDetailDto().apply { firstname = "Renamed" }, 8)
+          asAdmin(server) { users.updateUser(UserDetailDto().apply { firstname = "Renamed" }, 8) }
         }
         assertThat(db.queryForObject("select username from users where id=8", String::class.java)).isEqualTo(current)
         assertThat(db.queryForObject("select firstname from users where id=8", String::class.java)).isEqualTo("Renamed")
@@ -92,11 +107,13 @@ class UserAccessTest {
         db.update("update users set username = 'claimed@example.invalid' where id = 9")
         val future = CompletableFuture.supplyAsync {
           runCatching {
-            users.updateUser(UserDetailDto().apply {
-              addressRevision = 0
-              email = "CLAIMED@example.invalid"
-              firstname = "Rollback"
-            }, 8)
+            asAdmin(server) {
+              users.updateUser(UserDetailDto().apply {
+                addressRevision = 0
+                email = "CLAIMED@example.invalid"
+                firstname = "Rollback"
+              }, 8)
+            }
           }.exceptionOrNull()
         }
         // The other transaction passed the application check and is now waiting in the trigger.

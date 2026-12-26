@@ -12,10 +12,12 @@ data class GetUserDetailDto(
   val role: String,
   val fullTime: Boolean,
   val accessKind: String,
-  val managers: List<String>
+  val managerId: Int,
+  val revision: Long,
+  val reportCount: Long
 ) {
   companion object {
-    fun from(user: User, managers: List<String>) =
+    fun from(user: User, reportCount: Long) =
       GetUserDetailDto(
         email = user.username ?: "",
         addressRevision = user.addressRevision,
@@ -26,7 +28,9 @@ data class GetUserDetailDto(
         role = user.role?.roleName?.label ?: "Driver",
         fullTime = user.fullTime ?: false,
         accessKind = if (user.changed == true) "RESET" else "SETUP",
-        managers = managers
+        managerId = requireNotNull(user.manager?.id),
+        revision = user.revision,
+        reportCount = reportCount
       )
   }
 }

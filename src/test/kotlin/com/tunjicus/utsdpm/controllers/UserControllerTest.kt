@@ -66,7 +66,7 @@ class UserControllerTest {
             role = "DRIVER",
             fullTime = true,
             accessKind = "RESET",
-            managers = listOf("Manager Name"))
+            managerId = 4, revision = 6, reportCount = 2)
 
     whenever(userService.findById(1)).thenReturn(userDetail)
 
@@ -77,6 +77,9 @@ class UserControllerTest {
         .andExpect(jsonPath("$.firstname").value("John"))
         .andExpect(jsonPath("$.lastname").value("Doe"))
         .andExpect(jsonPath("$.points").value(10))
+        .andExpect(jsonPath("$.managerId").value(4))
+        .andExpect(jsonPath("$.revision").value(6))
+        .andExpect(jsonPath("$.reportCount").value(2))
         .andExpect(jsonPath("$.accessKind").value("RESET"))
 
     verify(userService).findById(1)
@@ -91,7 +94,7 @@ class UserControllerTest {
           firstname = "UpdatedFirst"
           lastname = "UpdatedLast"
           role = "DRIVER"
-          manager = "Manager"
+          revision = 6
           fullTime = true
           points = 20
         }
@@ -115,7 +118,7 @@ class UserControllerTest {
           firstname = "New"
           lastname = "User"
           role = "DRIVER"
-          manager = "Manager"
+          managerId = 4
           fullTime = true
         }
 

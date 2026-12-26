@@ -383,7 +383,8 @@ class SubmissionReceiptTest {
   fun selfReviewUsesOneAccountLock() {
     db.update("update users set managerid=50 where id=50")
     db.update("update user_dpms set user_id=50 where user_dpm_id=70")
-    val self = action.copy(recipientId = 50, accountRevision = 1, eventRevision = 1)
+    // Inserting the manager role and changing their assignment each advance the account.
+    val self = action.copy(recipientId = 50, accountRevision = 2, eventRevision = 1)
     service().register(50, id, self)
     assertThat(service().execute(50, id, self).balanceAfter).isEqualTo(2)
   }

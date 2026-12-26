@@ -10,6 +10,7 @@ import com.tunjicus.utsdpm.helpers.FormatHelpers
 import com.tunjicus.utsdpm.models.AutogenDpm
 import com.tunjicus.utsdpm.models.Shift
 import com.tunjicus.utsdpm.repositories.AutoSubmissionRepository
+import com.tunjicus.utsdpm.repositories.UserRepository
 import com.tunjicus.utsdpm.repositories.W2WColorRepository
 import java.time.Clock
 import java.time.LocalDate
@@ -22,6 +23,7 @@ import org.springframework.transaction.annotation.Transactional
 
 @Service
 class AutogenService(
+    private val users: UserRepository,
     private val autoSubmissionRepository: AutoSubmissionRepository,
     private val userDpmService: UserDpmService,
     private val authService: AuthService,
@@ -44,6 +46,9 @@ class AutogenService(
     if (submissionOn(day) != null) throw AutoSubmitAlreadyCalledException()
     val dpms = autogen()
     if (dpms.isEmpty()) throw AutogenException("No eligible shifts to submit")
+    // Finish the provider call before serializing with roster transfers.
+    // Event foreign keys can otherwise take account locks in shift order.
+    users.lockProfileWrites()
     val currentUser = authService.getCurrentUser()
     for (dpm in dpms) userDpmService.newDpm(dpm, currentUser)
 

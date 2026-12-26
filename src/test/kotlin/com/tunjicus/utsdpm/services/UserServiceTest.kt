@@ -4,6 +4,8 @@ import com.tunjicus.utsdpm.BaseIntegrationTest
 import com.tunjicus.utsdpm.dtos.CreateUserDto
 import com.tunjicus.utsdpm.dtos.UserDetailDto
 import com.tunjicus.utsdpm.enums.RoleName
+import com.tunjicus.utsdpm.entities.User
+import com.tunjicus.utsdpm.security.UserPrincipal
 import com.tunjicus.utsdpm.exceptions.*
 import jakarta.transaction.Transactional
 import org.assertj.core.api.Assertions.assertThat
@@ -16,16 +18,26 @@ import org.mockito.kotlin.verify
 import org.mockito.kotlin.verifyNoInteractions
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.test.context.bean.override.mockito.MockitoBean
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken
+import org.springframework.security.core.context.SecurityContextHolder
+import org.springframework.web.server.ResponseStatusException
 import java.time.LocalTime
 
 class UserServiceTest : BaseIntegrationTest() {
   @Autowired private lateinit var userService: UserService
   @MockitoBean private lateinit var emailService: EmailService
   @MockitoBean private lateinit var accessService: AccessService
-  @MockitoBean private lateinit var authService: AuthService
+
+  private fun signInAsAdmin(user: User = createUser(
+      "Profile", "Admin", "profile-admin@test.com", createRole(RoleName.ADMIN), changed = true)) {
+    val principal = UserPrincipal.fromUser(user)
+    SecurityContextHolder.getContext().authentication =
+        UsernamePasswordAuthenticationToken(principal, null, principal.authorities)
+  }
 
   @AfterEach
   fun cleanUp() {
+    SecurityContextHolder.clearContext()
     try {
       userDpmRepository.deleteAll()
       val users = userRepository.findAll()
@@ -55,6 +67,7 @@ class UserServiceTest : BaseIntegrationTest() {
   @Test
   @Transactional
   fun `findById should return GetUserDetailDto for existing user`() {
+    signInAsAdmin()
     val managerRole = createRole(RoleName.MANAGER)
     val analystRole = createRole(RoleName.ANALYST)
     val manager = createUser("Manager", "User", "manager@test.com", managerRole)
@@ -77,6 +90,7 @@ class UserServiceTest : BaseIntegrationTest() {
 
   @Test
   fun `findById should throw UserNotFoundException for missing user`() {
+    signInAsAdmin()
     assertThrows<UserNotFoundException> {
       userService.findById(999)
     }
@@ -85,6 +99,7 @@ class UserServiceTest : BaseIntegrationTest() {
   @Test
   @Transactional
   fun `updateUser should update individual fields`() {
+    signInAsAdmin()
     val role = createRole(RoleName.ANALYST)
     val managerRole = createRole(RoleName.MANAGER)
     val manager = createUser("Manager", "User", "manager@test.com", managerRole)
@@ -112,6 +127,7 @@ class UserServiceTest : BaseIntegrationTest() {
   @Test
   @Transactional
   fun `updateUser fullTime transition should reset points and ignore DPMs`() {
+    signInAsAdmin()
     val role = createRole(RoleName.ANALYST)
     val managerRole = createRole(RoleName.MANAGER)
     val manager = createUser("Manager", "User", "manager@test.com", managerRole)
@@ -149,38 +165,26 @@ class UserServiceTest : BaseIntegrationTest() {
 
   @Test
   @Transactional
-  fun `updateUser with invalid manager should throw ManagerNotFoundException`() {
-    val role = createRole(RoleName.ANALYST)
-    val managerRole = createRole(RoleName.MANAGER)
-    val manager = createUser("Manager", "User", "manager@test.com", managerRole)
-    val user = createUser("Test", "User", "test@test.com", role, manager)
-
+  fun `current reviewers must use transfers even without reports`() {
+    signInAsAdmin()
+    val manager = createUser("Manager", "User", "manager@test.com", createRole(RoleName.MANAGER))
     val dto = UserDetailDto().apply {
-      this.manager = "Nonexistent Manager"
+      role = "Driver"
+      revision = manager.revision
     }
-
-    assertThrows<ManagerNotFoundException> {
-      userService.updateUser(dto, user.id!!)
-    }
+    val error = assertThrows<ResponseStatusException> { userService.updateUser(dto, manager.id!!) }
+    assertThat(error.statusCode.value()).isEqualTo(409)
   }
 
   @Test
   @Transactional
-  fun `updateUser with non-manager role should throw ManagerNotFoundException`() {
-    val role = createRole(RoleName.ANALYST)
-    val managerRole = createRole(RoleName.MANAGER)
-    val analystRole2 = createRole(RoleName.ANALYST)
-    val manager = createUser("Manager", "User", "manager@test.com", managerRole)
-    val nonManager = createUser("Not", "Manager", "notmanager@test.com", analystRole2)
-    val user = createUser("Test", "User", "test@test.com", role, manager)
-
-    val dto = UserDetailDto().apply {
-      this.manager = "Not Manager"
-    }
-
-    assertThrows<ManagerNotFoundException> {
-      userService.updateUser(dto, user.id!!)
-    }
+  fun `cannot assign a new account to a non reviewer`() {
+    signInAsAdmin()
+    val analyst = createUser("Not", "Manager", "notmanager@test.com", createRole(RoleName.ANALYST))
+    val dto = CreateUserDto().apply { managerId = analyst.id }
+    val error = assertThrows<ResponseStatusException> { userService.createUser(dto) }
+    assertThat(error.statusCode.value()).isEqualTo(400)
+    verifyNoInteractions(accessService)
   }
 
   @Test
@@ -199,14 +203,16 @@ class UserServiceTest : BaseIntegrationTest() {
   @Test
   @Transactional
   fun `createUser should queue optional setup without sending a password`() {
+    signInAsAdmin()
     val managerRole = createRole(RoleName.MANAGER)
-    createUser("Manager", "User", "manager@test.com", managerRole)
+    val manager = createUser("Manager", "User", "manager@test.com", managerRole)
+    createRole(RoleName.ANALYST)
 
     val dto = CreateUserDto().apply {
       email = "newuser@test.com"
       firstname = "New"
       lastname = "User"
-      this.manager = "Manager User"
+      managerId = manager.id
       role = "Analyst"
       fullTime = true
     }
@@ -228,12 +234,13 @@ class UserServiceTest : BaseIntegrationTest() {
 
   @Test
   fun `setup queue failure rolls back account creation`() {
-    createUser("Manager", "User", "manager@test.com", createRole(RoleName.MANAGER))
+    signInAsAdmin()
+    val manager = createUser("Manager", "User", "manager@test.com", createRole(RoleName.MANAGER))
     val dto = CreateUserDto().apply {
       email = "newuser@test.com"
       firstname = "New"
       lastname = "User"
-      manager = "Manager User"
+      managerId = manager.id
       role = "Driver"
     }
     `when`(accessService.enqueueSetup(any())).thenThrow(IllegalStateException("queue unavailable"))
@@ -245,6 +252,7 @@ class UserServiceTest : BaseIntegrationTest() {
   @Test
   @Transactional
   fun `createUser with duplicate email should throw UserAlreadyExistsException`() {
+    signInAsAdmin()
     val managerRole = createRole(RoleName.MANAGER)
     val manager = createUser("Manager", "User", "manager@test.com", managerRole)
     val analystRole = createRole(RoleName.ANALYST)
@@ -256,7 +264,7 @@ class UserServiceTest : BaseIntegrationTest() {
       email = "existing@test.com"
       firstname = "New"
       lastname = "User"
-      this.manager = "Manager User"
+      managerId = manager.id
       role = "Analyst"
       fullTime = true
     }
@@ -267,28 +275,27 @@ class UserServiceTest : BaseIntegrationTest() {
   }
 
   @Test
-  fun `createUser with invalid manager should throw NameNotFoundException`() {
+  fun `createUser with nonexistent manager should reject the request`() {
+    signInAsAdmin()
     val dto = CreateUserDto().apply {
       email = "newuser@test.com"
       firstname = "New"
       lastname = "User"
-      manager = "Nonexistent Manager"
+      managerId = 99999
       role = "Analyst"
       fullTime = true
     }
 
-    assertThrows<NameNotFoundException> {
-      userService.createUser(dto)
-    }
+    val error = assertThrows<ResponseStatusException> { userService.createUser(dto) }
+    assertThat(error.statusCode.value()).isEqualTo(400)
   }
 
   @Test
   @Transactional
   fun `deleteUser self-delete should throw SelfDeleteException`() {
     val role = createRole(RoleName.ADMIN)
-    val user = createUser("Test", "User", "test@test.com", role)
-
-    `when`(authService.getCurrentUser()).thenReturn(user)
+    val user = createUser("Test", "User", "test@test.com", role, changed = true)
+    signInAsAdmin(user)
 
     assertThrows<SelfDeleteException> {
       userService.deleteUser(user.id!!)
@@ -318,7 +325,8 @@ class UserServiceTest : BaseIntegrationTest() {
   @Test
   @Transactional
   fun legacyBalancePaths() {
-    val admin = createUser("Test", "Admin", "admin@example.invalid", createRole(RoleName.ADMIN))
+    val admin = createUser("Test", "Admin", "admin@example.invalid", createRole(RoleName.ADMIN), changed = true)
+    signInAsAdmin(admin)
     val role = createRole(RoleName.SUPERVISOR)
     val group = createGroup("Balance paths")
     val credit = createDpm("Credit", 2, group)
@@ -395,6 +403,7 @@ class UserServiceTest : BaseIntegrationTest() {
   @Test
   @Transactional
   fun `profile edit cannot claim another account's email ignoring case and spaces`() {
+    signInAsAdmin()
     val role = createRole(RoleName.ANALYST)
     val user = createUser("Test", "User", "user@test.com", role)
     createUser("Other", "User", "other@test.com", role)

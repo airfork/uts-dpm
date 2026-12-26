@@ -18,15 +18,27 @@ import io.swagger.v3.oas.annotations.tags.Tag
 import jakarta.validation.Valid
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
+import org.springframework.http.ResponseEntity
+import org.springframework.http.converter.HttpMessageNotReadableException
 import org.springframework.security.access.prepost.PreAuthorize
 import org.springframework.validation.annotation.Validated
 import org.springframework.web.bind.annotation.*
+import org.springframework.web.server.ResponseStatusException
 
 @Validated
 @RestController
 @Tag(name = "Users", description = "Routes for managing user data")
 @RequestMapping(value = ["/api/users"], produces = [MediaType.APPLICATION_JSON_VALUE])
 class UserController(private val userService: UserService) {
+
+  // A container error dispatch would pass through session authentication again.
+  @ExceptionHandler(HttpMessageNotReadableException::class)
+  @ResponseStatus(HttpStatus.BAD_REQUEST)
+  fun invalidProfileInput() {}
+
+  @ExceptionHandler(ResponseStatusException::class)
+  fun profileRejected(error: ResponseStatusException): ResponseEntity<Void> =
+      ResponseEntity.status(error.statusCode).build()
 
   @Operation(
     summary = "List DPM recipients and distinguish duplicate names by account ID",
@@ -85,7 +97,7 @@ class UserController(private val userService: UserService) {
   }
 
   @Operation(
-    summary = "Updates user information",
+    summary = "Updates a profile. Use roster transfers for assignments and loss of review rights.",
     responses =
       [
         ApiResponse(
@@ -94,7 +106,7 @@ class UserController(private val userService: UserService) {
         ),
         ApiResponse(
           responseCode = "400",
-          description = "Bad request, likely due to being unable to find the manager",
+          description = "Invalid profile data or assignment change",
           content = [Content(schema = Schema(implementation = ExceptionResponse::class))]
         ),
         ApiResponse(
@@ -112,7 +124,7 @@ class UserController(private val userService: UserService) {
           description = "Failed to find user with passed in id",
           content = [Content(schema = Schema(implementation = ExceptionResponse::class))]
         ),
-        ApiResponse(responseCode = "409", description = "Review the current email before changing it"),
+        ApiResponse(responseCode = "409", description = "Stale email or role revision, or a roster transfer is required"),
         ApiResponse(
           responseCode = "422",
           description = "The email is already assigned to another account",
@@ -160,7 +172,7 @@ class UserController(private val userService: UserService) {
         ),
         ApiResponse(
           responseCode = "400",
-          description = "Failed to validate input object",
+          description = "Invalid profile or ineligible managerId",
           content = [Content(schema = Schema(implementation = ExceptionResponses::class))]
         ),
         ApiResponse(
@@ -175,9 +187,7 @@ class UserController(private val userService: UserService) {
         ),
         ApiResponse(
           responseCode = "422",
-          description =
-            "Something went wrong with the data in the input object. Likely the manager doesn't exist " +
-              "or a user with that username already exists",
+          description = "The email is already assigned to another account",
           content = [Content(schema = Schema(implementation = ExceptionResponses::class))]
         ),
       ]
@@ -228,6 +238,7 @@ class UserController(private val userService: UserService) {
           description = "User does not have the correct permissions to perform this action",
           content = [Content(schema = Schema(implementation = SecurityExceptionResponse::class))]
         ),
+        ApiResponse(responseCode = "409", description = "Reassign all reports before deleting this account"),
         ApiResponse(
           responseCode = "404",
           description = "Failed to find a user with the passed in id",

@@ -32,9 +32,13 @@ interface UserRepository : JpaRepository<User, Int> {
 
   fun findByUsername(username: String): User?
 
-  // Read a scalar under lock even if a managed profile was loaded earlier in the request.
-  @Query(value = "SELECT address_revision FROM users WHERE id=:id FOR NO KEY UPDATE", nativeQuery = true)
-  fun lockAddressRevision(@Param("id") id: Int): Long?
+  @Query(value = "SELECT 1 FROM pg_advisory_xact_lock(11706,1)", nativeQuery = true)
+  fun lockProfileWrites(): Int
+
+  @Query(value = "SELECT id FROM users WHERE id IN (:actor, :target) ORDER BY id FOR UPDATE", nativeQuery = true)
+  fun lockAccounts(actor: Int, target: Int): List<Int>
+
+  fun countByManagerId(managerId: Int): Long
 
   // Include disabled accounts when deciding whether a fallback is ambiguous.
   @Query("FROM User WHERE lower(trim(username)) = lower(trim(:address))")
@@ -65,8 +69,4 @@ interface UserRepository : JpaRepository<User, Int> {
   @Modifying
   @Query("UPDATE User u SET u.points=0 WHERE u.fullTime=false")
   fun resetPartTimerPoints()
-
-  @Modifying
-  @Query("UPDATE User u SET u.manager=:new WHERE u.manager=:old")
-  fun changeManager(new: User, old: User)
 }

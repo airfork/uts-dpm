@@ -21,7 +21,7 @@ SELECT pg_advisory_xact_lock(117, 1);
 CREATE TABLE IF NOT EXISTS redesign_schema (version integer PRIMARY KEY);
 DO $$
 BEGIN
-    IF EXISTS (SELECT FROM redesign_schema WHERE version NOT IN (1, 2, 3))
+    IF EXISTS (SELECT FROM redesign_schema WHERE version NOT IN (1, 2, 3, 4))
        OR (SELECT count(*) FROM redesign_schema) > 1 THEN
         RAISE EXCEPTION 'Unsupported redesign_schema version';
     END IF;
@@ -49,6 +49,13 @@ SELECT EXISTS (SELECT FROM redesign_schema WHERE version = 2) AS install_v3 \gse
   \ir 006-access.sql
   \ir 007-links.sql
   UPDATE redesign_schema SET version = 3 WHERE version = 2;
+\endif
+
+SELECT EXISTS (SELECT FROM redesign_schema WHERE version = 3) AS install_v4 \gset
+\if :install_v4
+  \ir 008-roster.sql
+  \ir 009-transfers.sql
+  UPDATE redesign_schema SET version = 4 WHERE version = 3;
 \endif
 
 -- A rerun must never silently accept an unreserved legacy write.
