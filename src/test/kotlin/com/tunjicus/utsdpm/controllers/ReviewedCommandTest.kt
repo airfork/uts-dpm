@@ -22,6 +22,7 @@ internal abstract class PairedCommands {
   protected val mapper = ObjectMapper()
   protected val catalog = "dpms/catalog"
   protected val daily = "autogen"
+  protected val preview = "$daily/preview"
   protected lateinit var admin: String
 
   @BeforeAll fun start() = server.start()
@@ -116,7 +117,7 @@ internal class ReviewedCommandTest : PairedCommands() {
     request("$catalog/requests", envelope(second, id), 409)
     request("$catalog/requests", envelope(second), 409)
     request("admin-jobs/$id/register", """{"kind":"RESET"}""", 409)
-    val dailyInput = selectRay(request(daily))
+    val dailyInput = selectRay(request(preview))
     server.feed.mode = "feed-offline"
     request("$daily/requests", envelope(dailyInput, id), 409)
     request("$daily/requests/$id", code = 404)
@@ -142,7 +143,7 @@ internal class ReviewedCommandTest : PairedCommands() {
 
   @Test
   fun removingMappingsInvalidatesAnOpenReviewWithoutConsumingTheDay() {
-    val batch = request(daily)
+    val batch = request(preview)
     val input = selectRay(batch)
     val day = register(daily, input)
     val changes = edit(request(catalog))
@@ -152,7 +153,7 @@ internal class ReviewedCommandTest : PairedCommands() {
     val stale = request("$day/execute", "")
     rejected(stale, "STALE")
     assertThat(stale["input"]).isEqualTo(input)
-    val empty = request(daily)
+    val empty = request(preview)
     assertThat(empty["mappings"].size()).isZero()
     assertThat(empty["rows"].size()).isZero()
     assertThat(empty["excluded"]["unmapped"].asInt()).isEqualTo(21)

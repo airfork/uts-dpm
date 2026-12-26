@@ -72,7 +72,7 @@ class UserControllerTest {
     whenever(userService.findById(1)).thenReturn(userDetail)
 
     mockMvc
-        .perform(get("/api/users/1"))
+        .perform(get("/api/users/1/profile"))
         .andExpect(status().isOk)
         .andExpect(jsonPath("$.email").value("test@example.com"))
         .andExpect(jsonPath("$.firstname").value("John"))

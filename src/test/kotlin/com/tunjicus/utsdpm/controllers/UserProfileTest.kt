@@ -32,7 +32,7 @@ class UserProfileTest {
           """{"username":"$email","password":"testAccount"}""").body())["token"].asText()
       val admin = login("test@account.com")
       val manager = login("manager@example.invalid")
-      fun profile(id: Int) = mapper.readTree(request("GET", "users/$id", token = admin).body())
+      fun profile(id: Int) = mapper.readTree(request("GET", "users/$id/profile", token = admin).body())
       fun patch(id: Int, body: String) = request("PATCH", "users/$id", body, admin).statusCode()
       fun create(assignment: String) = request("POST", "users",
           """{"email":"new@example.invalid","firstname":"New","lastname":"User","role":"Driver",$assignment}""", admin).statusCode()
@@ -72,6 +72,7 @@ class UserProfileTest {
       assertThat(balances()).isEqualTo(accountsBefore)
       assertThat(events()).isEqualTo(eventsBefore)
 
+      assertThat(request("GET", "users/8/profile", token = manager).statusCode()).isEqualTo(403)
       assertThat(request("GET", "users/8", token = manager).statusCode()).isEqualTo(403)
       assertThat(request("PATCH", "users/8", """{"firstname":"Changed"}""", manager).statusCode()).isEqualTo(403)
       assertThat(create(""""manager":"Morgan Brooks"""")).isEqualTo(400)

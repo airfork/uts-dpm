@@ -70,7 +70,7 @@ class PairedServerTest {
       fun read(route: String) = client.send(
           HttpRequest.newBuilder(endpoint(route)).header("Authorization", "Bearer $token").build(),
           HttpResponse.BodyHandlers.ofString())
-      assertThat(mapper.readTree(read("autogen").body())["rows"].size()).isEqualTo(20)
+      assertThat(mapper.readTree(read("autogen/preview").body())["rows"].size()).isEqualTo(20)
 
       jdbc().update("UPDATE users SET points=7 WHERE username='driver@example.invalid'")
       server.context.getBean(EmailService::class.java)

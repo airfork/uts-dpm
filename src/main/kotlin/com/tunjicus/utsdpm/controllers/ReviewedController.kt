@@ -55,9 +55,8 @@ abstract class ReviewedController(
 ) {
   private val parser = ReviewedRequest(mapper)
 
-  @GetMapping
-  open fun current(@AuthenticationPrincipal owner: UserPrincipal,
-      @RequestBody(required = false) body: ByteArray?) = noBody(body) { commands.current(owner, kind) }
+  protected fun current(owner: UserPrincipal, body: ByteArray?) =
+      noBody(body) { commands.current(owner, kind) }
 
   @GetMapping("/requests")
   open fun list(@AuthenticationPrincipal owner: UserPrincipal,

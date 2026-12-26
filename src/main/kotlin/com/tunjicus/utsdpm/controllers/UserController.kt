@@ -61,6 +61,13 @@ class UserController(private val userService: UserService) {
   @GetMapping("/names")
   fun getAllUserNames(): Collection<UsernameDto> = userService.getAllUserNames()
 
+  @PreAuthorize("hasRole('ADMIN')")
+  @GetMapping("/{id}")
+  fun retiredProfile(@PathVariable id: String): ResponseEntity<Map<String, String>> {
+    if (id.toIntOrNull() == null) throw UserNotFoundException(id)
+    return refreshRequired()
+  }
+
   @Operation(
     summary = "Gets info on the user with the passed in id",
     responses =
@@ -87,7 +94,7 @@ class UserController(private val userService: UserService) {
         )]
   )
   @PreAuthorize("hasRole('ADMIN')")
-  @GetMapping("/{id}")
+  @GetMapping("/{id}/profile")
   fun getUser(@PathVariable id: String): GetUserDetailDto {
     return try {
       userService.findById(id.toInt())

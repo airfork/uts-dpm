@@ -10,17 +10,20 @@ internal class AutogenControllerTest : PairedCommands() {
   @Test
   fun staffCanReviewButNoOneCanBypassRegistration() {
     request(daily, code = 401, token = null)
+    request(preview, code = 401, token = null)
     val driver = login("driver@example.invalid")
     request(daily, code = 403, token = driver)
+    request(preview, code = 403, token = driver)
     request("$daily/requests", code = 403, token = driver)
     request("$daily/requests", "{}", code = 403, token = driver)
-    val batch = request(daily)
+    val batch = request(preview)
     assertThat(batch["state"].asText()).isEqualTo("PREVIEW")
     assertThat(batch["rows"].size()).isEqualTo(20)
     assertThat(batch["excluded"]).isEqualTo(mapper.readTree("""{"unpublished":1,"nonBlock":1,"unmapped":1}"""))
     for (handle in listOf("manager", "supervisor", "analyst")) {
       val token = login("$handle@example.invalid")
-      assertThat(request(daily, token = token)).isEqualTo(batch)
+      request(daily, code = 410, token = token)
+      assertThat(request(preview, token = token)).isEqualTo(batch)
       request(catalog, code = 403, token = token)
       request("$catalog/requests", "{}", code = 403, token = token)
     }
@@ -32,7 +35,7 @@ internal class AutogenControllerTest : PairedCommands() {
 
   @Test
   fun typedChoicesAndExactFeedAreRequiredAndCancellationStopsDelayedExecution() {
-    val batch = request(daily)
+    val batch = request(preview)
     val input = selectRay(batch)
     val choice = input["choices"][0]["person"] as ObjectNode
     choice.put("id", 8.1)
@@ -64,8 +67,8 @@ internal class AutogenControllerTest : PairedCommands() {
   @Test
   fun changingAnExistingLinkRequiresAdminAtRegistrationAndAtCommit() {
     db.update("insert into employee_links(company,employee_id,user_id) values (?,'ray',9)",
-        request(daily)["company"].asText())
-    val batch = request(daily)
+        request(preview)["company"].asText())
+    val batch = request(preview)
     assertThat(batch["rows"][0]["person"]["id"].intValue()).isEqualTo(9)
     val input = selectRay(batch)
     val supervisor = login("supervisor@example.invalid")
@@ -83,7 +86,7 @@ internal class AutogenControllerTest : PairedCommands() {
     assertThat(result["status"].asText()).isEqualTo("APPLIED")
     assertThat(count("employee_links where user_id=8")).isOne()
     assertThat(count("user_dpms where source='AUTOGEN' and user_id=8")).isEqualTo(20)
-    val shared = request(daily, token = supervisor)
+    val shared = request(preview, token = supervisor)
     assertThat(shared).isEqualTo(result["result"])
     assertThat(shared.toString()).doesNotContain("Alex Kim", "requestId", "choices")
     assertThat(shared["rows"].all { it["person"]["id"].asInt() == 8 && it["suggestions"].size() == 0 }).isTrue()
@@ -94,7 +97,7 @@ internal class AutogenControllerTest : PairedCommands() {
     repeat(11) { server.advanceHour() }
     admin = login("test@account.com")
     val supervisor = login("supervisor@example.invalid")
-    val input = selectRay(request(daily))
+    val input = selectRay(request(preview))
     val id = UUID.randomUUID()
     val winner = register(daily, input, id = id)
     val loser = register(daily, input, supervisor)
@@ -113,7 +116,7 @@ internal class AutogenControllerTest : PairedCommands() {
     db.update("delete from auto_submissions")
     server.feed.mode = "feed-offline"
     server.restart()
-    assertThat(request(daily, token = supervisor)).isEqualTo(result)
+    assertThat(request(preview, token = supervisor)).isEqualTo(result)
     request(winner, code = 404, token = supervisor)
     val lost = request("$loser/execute", "", token = supervisor)
     rejected(lost, "COMPLETE")
@@ -131,7 +134,7 @@ internal class AutogenControllerTest : PairedCommands() {
   @Test
   fun deletingAuthorPreservesBatchAndDeletingRecipientErasesPrivateDataButKeepsTheDay() {
     val supervisor = login("supervisor@example.invalid")
-    val input = selectRay(request(daily))
+    val input = selectRay(request(preview))
     val winner = register(daily, input, supervisor)
     val pending = register(daily, input)
     val result = request("$winner/execute", "", token = supervisor)["result"]
@@ -144,7 +147,7 @@ internal class AutogenControllerTest : PairedCommands() {
     }
     delete(7, "supervisor")
     assertThat(count("reviewed_commands where owner_id=7")).isZero()
-    assertThat(request(daily)).isEqualTo(result)
+    assertThat(request(preview)).isEqualTo(result)
     assertThat(count("user_dpms where source='AUTOGEN' and author_id=7 and create_id is null")).isEqualTo(20)
     delete(8, "driver")
     request(pending, code = 404)
@@ -153,21 +156,21 @@ internal class AutogenControllerTest : PairedCommands() {
     assertThat(count("user_dpms where source='AUTOGEN'")).isZero()
     assertThat(count("autogen_batches")).isZero()
     assertThat(count("autogen_days")).isOne()
-    assertThat(request(daily)["state"].asText()).isEqualTo("LEGACY")
+    assertThat(request(preview)["state"].asText()).isEqualTo("LEGACY")
     val id = pending.substringAfterLast('/')
     request("admin-jobs/$id/register", """{"kind":"RESET"}""", 409)
   }
 
   @Test
   fun aLargeChangedFeedRequiresFreshReviewAndAnExplicitChoiceBetweenPeopleNamedAlexKim() {
-    val initial = register(daily, selectRay(request(daily)))
+    val initial = register(daily, selectRay(request(preview)))
     server.feed.mode = "feed-change"
     rejected(request("$initial/execute", ""), "STALE")
-    val changed = request(daily)["rows"]
+    val changed = request(preview)["rows"]
     assertThat(changed.single { it["shiftId"].asText() == "s1" }["start"].asText()).isEqualTo("0630")
     assertThat(changed.single { it["shiftId"].asText() == "s2" }["employeeId"].asText()).isEqualTo("alex")
     server.feed.mode = "feed-large"
-    val batch = request(daily)
+    val batch = request(preview)
     assertThat(batch["rows"].size()).isEqualTo(120)
     val alex = batch["rows"].single { it["employeeId"].asText() == "alex" }
     assertThat(alex.has("person")).isFalse()

@@ -111,9 +111,14 @@ internal class SyntheticFeed {
   }
 }
 
-internal class PairedServer(private val port: Int = 8080, private vararg val testConfigs: Class<*>) : AutoCloseable {
-  private class Pg : PostgreSQLContainer<Pg>("postgres:16-alpine")
-  private val pg = Pg().withDatabaseName("paired").withUsername("paired").withPassword(UUID.randomUUID().toString())
+internal class PairedServer(
+    private val port: Int = 8080,
+    private vararg val testConfigs: Class<*>,
+    private val upgradeOnPg17: ((PostgreSQLContainer<*>) -> Unit)? = null,
+) : AutoCloseable {
+  private class Pg(upgrade: Boolean) : PostgreSQLContainer<Pg>(if (upgrade) "postgres:17" else "postgres:16-alpine")
+  private val pg = Pg(upgradeOnPg17 != null).withDatabaseName("paired").withUsername("paired")
+      .withPassword(UUID.randomUUID().toString())
   val mail = Sink()
   val feed = SyntheticFeed()
 
@@ -135,9 +140,11 @@ internal class PairedServer(private val port: Int = 8080, private vararg val tes
     checkOverrides()
     pg.start()
     require(InetAddress.getByName(pg.host).isLoopbackAddress)
-    val root = "/docker-entrypoint-initdb.d"
-    pg.copyFileToContainer(MountableFile.forHostPath(File("db_scripts").absolutePath), root)
-    pg.copyFileToContainer(MountableFile.forClasspathResource("paired.sql"), "/tmp/paired.sql")
+    if (upgradeOnPg17 == null) {
+      val root = "/docker-entrypoint-initdb.d"
+      pg.copyFileToContainer(MountableFile.forHostPath(File("db_scripts").absolutePath), root)
+      pg.copyFileToContainer(MountableFile.forClasspathResource("paired.sql"), "/tmp/paired.sql")
+    }
     boot(reset = true)
   }
 
@@ -146,6 +153,7 @@ internal class PairedServer(private val port: Int = 8080, private vararg val tes
   }
 
   private fun seed() {
+    if (upgradeOnPg17 != null) return upgradeOnPg17.invoke(pg)
     val result = pg.execInContainer("psql", "-X", "-v", "ON_ERROR_STOP=1", "-U", pg.username, "-d", pg.databaseName,
         "-c", "DROP SCHEMA public CASCADE; CREATE SCHEMA public;",
         "-f", "/docker-entrypoint-initdb.d/init.sql", "-f", "/tmp/paired.sql")

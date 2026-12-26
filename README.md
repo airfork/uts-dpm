@@ -65,13 +65,21 @@ Tests use Testcontainers with PostgreSQL. Docker must be running.
 ./mvnw test -Dtest=AutogenServiceTest,MockShiftProviderTest
 ```
 
+## Refresh older clients
+
+Admins read an account at `GET /api/users/{id}/profile` and edit it at
+`PATCH /api/users/{id}`. Authorized calls to `GET /api/users/{id}`
+with a numeric ID and `GET /api/autogen` return HTTP 410 with
+`{"message":"Refresh UTS DPM to continue."}`. Reload the paired frontend before
+continuing. These old reads do not return a profile or fetch shifts.
+
 ## Reviewed catalog and daily AutoGen batch
 
 Use schema 8 with the matching frontend. Stop old writers before upgrading. See [paired verification](docs/paired.md) for an isolated environment. The old catalog PUT and direct AutoGen submit routes are retired.
 
 - Admins review the catalog at `GET /api/dpms/catalog`. The original catalog and draft are checked again at commit. Manual entry keeps using `GET /api/dpms/list`.
-- Staff review the current Eastern day at `GET /api/autogen`. The service fetches shifts again before registration and execution, outside the transaction. The remote feed can still change after its final response. The database transaction checks the catalog, links, current permissions and day, then commits the exact reviewed records together.
-- Both resources use `POST /requests` for registration, then `POST /requests/{id}/execute` or `/cancel` under that resource. Resolve interrupted work through `GET /requests` and `GET /requests/{id}`. Only retry the same request and input. Acknowledge a terminal result with `POST /requests/{id}/ack`.
+- Staff review the current Eastern day at `GET /api/autogen/preview`. The service fetches shifts again before registration and execution, outside the transaction. The remote feed can still change after its final response. The database transaction checks the catalog, links, current permissions and day, then commits the exact reviewed records together.
+- Use `/api/dpms/catalog` and `/api/autogen` as the command base paths. Under each base, register with `POST /requests`, then use `POST /requests/{id}/execute` or `POST /requests/{id}/cancel`. Resolve interrupted work through `GET /requests` and `GET /requests/{id}`. Only retry the same request and input. Acknowledge a terminal result with `POST /requests/{id}/ack`.
 - Old markers and days whose snapshot was removed with a recipient still block another batch. Source shift IDs remain reserved within the company even across day changes. Only confirmed employee links are reused. A different person with the same name still requires confirmation.
 
 ## Reviewed Excel reports
