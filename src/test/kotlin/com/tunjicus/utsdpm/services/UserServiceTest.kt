@@ -252,101 +252,40 @@ class UserServiceTest : BaseIntegrationTest() {
 
   @Test
   @Transactional
-  fun `deleteUser self-delete should throw SelfDeleteException`() {
-    val role = createRole(RoleName.ADMIN)
-    val user = createUser("Test", "User", "test@test.com", role, changed = true)
-    signInAsAdmin(user)
-
-    assertThrows<SelfDeleteException> {
-      userService.deleteUser(user.id!!)
-    }
-  }
-
-  @Test
-  @Transactional
-  fun `resetPointBalances should reset part-timer points`() {
+  fun `profile changes reject empty and whitespace only email addresses`() {
     signInAsAdmin()
-    val role = createRole(RoleName.ANALYST)
-    val managerRole = createRole(RoleName.MANAGER)
-    val manager = createUser("Manager", "User", "manager@test.com", managerRole)
-    val partTimer = createUser("Part", "Timer", "parttimer@test.com", role, manager, fullTime = false, points = 20)
-    val fullTimer = createUser("Full", "Timer", "fulltimer@test.com", role, manager, fullTime = true, points = 20)
-
-    userService.resetPointBalances()
-    entityManager.flush()
-    entityManager.clear()
-
-    val updatedPartTimer = userRepository.findById(partTimer.id!!).get()
-    val updatedFullTimer = userRepository.findById(fullTimer.id!!).get()
-
-    assertThat(updatedPartTimer.points).isEqualTo(0)
-    assertThat(updatedFullTimer.points).isEqualTo(20)
+    val user = createUser("Test", "Driver", "driver@test.com", createRole(RoleName.ANALYST))
+    for (blank in listOf("", "  ", "\t\n", "\u00a0")) {
+      val dto = UserDetailDto().apply {
+        email = blank
+        addressRevision = user.addressRevision
+        firstname = "Changed"
+      }
+      val error = assertThrows<ResponseStatusException> { userService.updateUser(dto, user.id!!) }
+      assertThat(error.statusCode.value()).isEqualTo(400)
+    }
+    val unchanged = userRepository.findById(user.id!!).orElseThrow()
+    assertThat(unchanged.username).isEqualTo("driver@test.com")
+    assertThat(unchanged.firstname).isEqualTo("Test")
   }
 
   @Test
   @Transactional
-  fun `bulk reset only hides part-time approvals and preserves pending DPMs`() {
-    val admin = createUser("Test", "Admin", "admin@example.invalid", createRole(RoleName.ADMIN), changed = true)
-    signInAsAdmin(admin)
-    val role = createRole(RoleName.SUPERVISOR)
-    val group = createGroup("Balance paths")
-    val credit = createDpm("Credit", 2, group)
-    val debit = createDpm("Debit", -1, group)
-
-    data class Supervisor(val id: Int, val approvedId: Int, val pendingId: Int)
-
-    fun seedSupervisor(email: String, fullTime: Boolean): Supervisor {
-      val user = createUser("Test", "Supervisor", email, role, admin, fullTime = fullTime, points = 4)
-      val approved = createUserDpm(user, admin, credit, points = 2, approved = true)
-      val pending = createUserDpm(user, admin, debit, points = -1, approved = false)
-      return Supervisor(user.id!!, approved.id!!, pending.id!!)
+  fun `account creation rejects empty and whitespace only email addresses before setup`() {
+    signInAsAdmin()
+    val manager = createUser("Test", "Manager", "manager@test.com", createRole(RoleName.MANAGER))
+    for (blank in listOf("", "  ", "\t\n", "\u00a0", null)) {
+      val dto = CreateUserDto().apply {
+        email = blank
+        firstname = "New"
+        lastname = "Driver"
+        managerId = manager.id
+        role = "Driver"
+      }
+      val error = assertThrows<ResponseStatusException> { userService.createUser(dto) }
+      assertThat(error.statusCode.value()).isEqualTo(400)
     }
-
-    fun flushAndClear() {
-      entityManager.flush()
-      entityManager.clear()
-    }
-
-    fun assertBalance(supervisor: Supervisor, points: Int, fullTime: Boolean) {
-      val user = userRepository.findById(supervisor.id).orElseThrow()
-      assertThat(user.points).isEqualTo(points)
-      assertThat(user.fullTime).isEqualTo(fullTime)
-    }
-
-    fun assertFlags(id: Int, approved: Boolean, ignored: Boolean) {
-      val dpm = userDpmRepository.findById(id).orElseThrow()
-      assertThat(dpm.approved).isEqualTo(approved)
-      assertThat(dpm.ignored).isEqualTo(ignored)
-    }
-
-    val fullTimer = seedSupervisor("fulltimer@example.invalid", fullTime = true)
-    val partTimer = seedSupervisor("parttimer@example.invalid", fullTime = false)
-    flushAndClear()
-    userService.resetPointBalances()
-    flushAndClear()
-
-    assertBalance(partTimer, points = 0, fullTime = false)
-    assertFlags(partTimer.approvedId, approved = true, ignored = true)
-    assertFlags(partTimer.pendingId, approved = false, ignored = false)
-    assertBalance(fullTimer, points = 4, fullTime = true)
-    assertFlags(fullTimer.approvedId, approved = true, ignored = false)
-    assertFlags(fullTimer.pendingId, approved = false, ignored = false)
-  }
-
-  @Test
-  @Transactional
-  fun `sendPointsEmail should trigger email service`() {
-    val managerRole = createRole(RoleName.MANAGER)
-    val analystRole = createRole(RoleName.ANALYST)
-    val manager = createUser("Manager", "User", "manager@test.com", managerRole)
-    val user = createUser("Test", "User", "test@test.com", analystRole, manager, points = 10)
-
-    entityManager.flush()
-    entityManager.clear()
-
-    userService.sendPointsEmail(user.id!!)
-
-    verify(emailService).sendPointsEmail(any(), any())
+    verifyNoInteractions(accessService)
   }
 
   @Test

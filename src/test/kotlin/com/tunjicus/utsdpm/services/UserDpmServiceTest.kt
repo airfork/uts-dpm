@@ -1,14 +1,13 @@
 package com.tunjicus.utsdpm.services
 
 import com.tunjicus.utsdpm.BaseIntegrationTest
-import com.tunjicus.utsdpm.entities.Dpm
-import com.tunjicus.utsdpm.entities.DpmGroup
 import com.tunjicus.utsdpm.entities.Role
 import com.tunjicus.utsdpm.entities.User
 import com.tunjicus.utsdpm.entities.UserDpm
 import com.tunjicus.utsdpm.enums.RoleName
 import com.tunjicus.utsdpm.exceptions.UserNotAuthorizedException
 import jakarta.transaction.Transactional
+import org.apache.poi.xssf.usermodel.XSSFWorkbook
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
@@ -17,12 +16,13 @@ import org.junit.jupiter.api.assertThrows
 import org.mockito.kotlin.whenever
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.test.context.bean.override.mockito.MockitoBean
+import java.io.File
 import java.time.LocalDate
 import java.time.LocalTime
-import java.time.ZonedDateTime
 
 class UserDpmServiceTest : BaseIntegrationTest() {
   @Autowired private lateinit var userDpmService: UserDpmService
+  @Autowired private lateinit var dataGenService: DataGenService
   @MockitoBean private lateinit var authService: AuthService
 
   @BeforeEach
@@ -74,6 +74,46 @@ class UserDpmServiceTest : BaseIntegrationTest() {
     userDpmRepository.deleteAll()
     userRepository.deleteAll()
     roleRepository.deleteAll()
+  }
+
+  @Test
+  @Transactional
+  fun `detached submissions retain the original author in detail approvals and XLSX`() {
+    val recipient = userRepository.findByUsername("driver@test.com")!!
+    val author = createUser("Original", "Author", "author@test.com", recipient.role!!)
+    val submission = UserDpm().apply {
+      user = recipient
+      createdUser = author
+      dpmType = createDpm("Credit", 2, createGroup("Punctuality"))
+      points = 2
+      block = "EB1"
+      location = "OFF"
+      date = LocalDate.now()
+      startTime = LocalTime.NOON
+      endTime = LocalTime.NOON.plusHours(1)
+      recordOrigin("MANUAL", author, TimeService.getTodayZonedDateTime())
+    }
+    userDpmRepository.saveAndFlush(submission)
+    submission.createdUser = null
+    userRepository.delete(author)
+    entityManager.flush()
+    entityManager.clear()
+
+    val stored = userDpmRepository.findById(submission.id!!).orElseThrow()
+    assertThat(stored.createdUser).isNull()
+    assertThat(stored.authorId).isEqualTo(author.id)
+    assertThat(userDpmService.getAll(recipient.id!!, 0, 10).single().createdBy).isEqualTo("Original Author")
+    assertThat(userDpmService.getUnapprovedDpms(0, 10).single().createdBy).isEqualTo("Original Author")
+    val export = File(dataGenService.generateDpmSpreadSheet(null, null))
+    try {
+      XSSFWorkbook(export).use { workbook ->
+        val sheet = workbook.getSheet("DPMs")
+        val by = sheet.getRow(0).single { it.stringCellValue == "Created By" }.columnIndex
+        assertThat(sheet.drop(1).single().getCell(by).stringCellValue).isEqualTo("Original Author")
+      }
+    } finally {
+      export.delete()
+    }
   }
 
   @Test

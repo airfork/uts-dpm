@@ -65,8 +65,4 @@ interface UserRepository : JpaRepository<User, Int> {
     nativeQuery = true
   )
   fun completePasswordSetup(id: Int, revision: Long, oldHash: String, newHash: String): Int
-
-  @Modifying
-  @Query("UPDATE User u SET u.points=0 WHERE u.fullTime=false")
-  fun resetPartTimerPoints()
 }

@@ -35,7 +35,26 @@ internal fun rejectOverrides(keys: Collection<String>) {
 internal data class Delivery(val to: String, val subject: String, val html: String, val text: String?)
 internal class PairedTime(val elapsed: AtomicLong = AtomicLong())
 
-internal class Sink : CopyOnWriteArrayList<Delivery>()
+internal class Sink : CopyOnWriteArrayList<Delivery>() {
+  private val faults = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+  fun simulateMixedResults() {
+    faults.addAll(listOf("driver@example.invalid", "alex-a@example.invalid"))
+  }
+
+  override fun clear() {
+    faults.clear()
+    super.clear()
+  }
+
+  fun record(message: Delivery) {
+    val fault = message.subject == "Your UTS point balance" && faults.remove(message.to)
+    if (fault && message.to == "driver@example.invalid") throw com.tunjicus.utsdpm.services.BalanceMailRejected()
+    add(message)
+    // A lost acceptance response must never turn into a second message.
+    if (fault) throw java.net.SocketTimeoutException()
+  }
+}
 
 @TestConfiguration(proxyBeanMethods = false)
 internal class PairedConfig {
@@ -48,7 +67,7 @@ internal class PairedConfig {
 
   @Bean @Primary
   fun recordingTransport(sink: Sink) = MailTransport { to, subject, html, text ->
-    sink.add(Delivery(to, subject, html, text))
+    sink.record(Delivery(to, subject, html, text))
   }
 
   @Bean @Primary
@@ -127,8 +146,8 @@ internal class PairedServer(private val port: Int = 8080) : AutoCloseable {
 
   fun ready() {
     val jdbc = context.getBean(JdbcTemplate::class.java)
-    check(jdbc.queryForObject("SELECT version FROM redesign_schema", Int::class.java) == 5)
-    check(jdbc.queryForObject("SELECT version FROM paired_fixture", Int::class.java) == 5)
+    check(jdbc.queryForObject("SELECT version FROM redesign_schema", Int::class.java) == 6)
+    check(jdbc.queryForObject("SELECT version FROM paired_fixture", Int::class.java) == 6)
   }
 
   // All @Async calls share the single worker. A queued barrier waits for previously submitted mail.
@@ -136,6 +155,7 @@ internal class PairedServer(private val port: Int = 8080) : AutoCloseable {
     context.getBean(ThreadPoolTaskExecutor::class.java).submit(Runnable {}).get(30, TimeUnit.SECONDS)
     context.getBean(com.tunjicus.utsdpm.services.AccessService::class.java).drain()
     context.getBean(com.tunjicus.utsdpm.services.ApprovalMailWorker::class.java).drain()
+    context.getBean(com.tunjicus.utsdpm.services.BalanceMailWorker::class.java).drain()
   }
 
   // Aggregate evidence from the isolated fixture, never arbitrary SQL from clients.

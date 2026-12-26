@@ -58,6 +58,11 @@ class SessionSecurityTest : BaseIntegrationTest() {
   private fun read(path: String, token: String) =
     mvc.perform(get("/api/$path").header("Authorization", "Bearer $token"))
 
+  private fun registerReset(token: String) =
+    mvc.perform(post("/api/admin-jobs/${java.util.UUID.randomUUID()}/register")
+      .header("Authorization", "Bearer $token").contentType(APPLICATION_JSON)
+      .content("""{"kind":"RESET"}"""))
+
   @Test
   fun `login signs the numeric account and session follows the same account after rename`() {
     val user = account()
@@ -157,6 +162,8 @@ class SessionSecurityTest : BaseIntegrationTest() {
     entityManager.flush()
     entityManager.clear()
     read("users/managers", token).andExpect(status().isForbidden)
+    read("admin-jobs", token).andExpect(status().isForbidden)
+    registerReset(token).andExpect(status().isForbidden)
     mvc.perform(patch("/api/users/${user.id}").header("Authorization", "Bearer $token")
       .contentType(APPLICATION_JSON).content("""{"firstname":"Changed"}"""))
       .andExpect(status().isForbidden)
@@ -195,6 +202,8 @@ class SessionSecurityTest : BaseIntegrationTest() {
     account(changed = false)
     val token = login()
     read("users/names", token).andExpect(status().isSeeOther)
+    read("admin-jobs", token).andExpect(status().isSeeOther)
+    registerReset(token).andExpect(status().isSeeOther)
     read("users/changePassword", token).andExpect(status().isSeeOther)
     read("users/changeCheck", token).andExpect(status().isSeeOther)
     read("auth/changePassword", token).andExpect(status().isSeeOther)

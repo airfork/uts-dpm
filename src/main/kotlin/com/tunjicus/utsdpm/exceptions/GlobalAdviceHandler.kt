@@ -44,7 +44,6 @@ class GlobalAdviceHandler(private val request: HttpServletRequest) {
       InvalidDataGenDateException::class,
       UserRoleNotFoundException::class,
       ManagerNotFoundException::class,
-      SelfDeleteException::class,
       InvalidDpmGroupUpdateException::class)
   fun handleBadRequestExceptions(ex: RuntimeException): ResponseEntity<ExceptionResponse> {
     LOGGER.warn(ex.message)

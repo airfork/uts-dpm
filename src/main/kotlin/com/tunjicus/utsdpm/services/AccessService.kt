@@ -48,7 +48,10 @@ class AccessService(
     val address = email.trim(' ')
     if (usableAddress(address)) {
       tx.executeWithoutResult {
-        if (reserve(address, admin = false)) target(address)?.let(::enqueue)
+        // Match resend's lock order. Account removal locks users before it
+        // cascades to the access links that reserve may purge.
+        val account = target(address)
+        if (reserve(address, admin = false)) account?.let(::enqueue)
       }
     }
     TimeUnit.NANOSECONDS.sleep(TimeUnit.MILLISECONDS.toNanos(75) - (System.nanoTime() - start))
@@ -83,8 +86,8 @@ class AccessService(
   }
 
   private fun reserve(address: String, admin: Boolean): Boolean {
-    // Serialize the sliding window across app instances. No user or mail locks
-    // are needed to charge unknown, ambiguous and disabled addresses equally.
+    // Serialize the sliding window across app instances. Charge unknown,
+    // ambiguous and disabled addresses equally, even without a target.
     db.queryForList("select pg_advisory_xact_lock(11705, 1)")
     val now = clock.instant()
     db.update("delete from access_requests where requested_at <= ?", Timestamp.from(now.minus(Duration.ofHours(1))))

@@ -7,15 +7,12 @@ import com.tunjicus.utsdpm.dtos.UsernameDto
 import com.tunjicus.utsdpm.entities.User
 import com.tunjicus.utsdpm.enums.RoleName
 import com.tunjicus.utsdpm.exceptions.*
-import com.tunjicus.utsdpm.models.PointsBalanceEmail
-import com.tunjicus.utsdpm.repositories.UserDpmRepository
 import com.tunjicus.utsdpm.repositories.RoleRepository
 import com.tunjicus.utsdpm.repositories.UserRepository
 import jakarta.persistence.EntityManager
 import java.security.SecureRandom
 import java.util.Base64
 import org.hibernate.exception.ConstraintViolationException
-import org.slf4j.LoggerFactory
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.http.HttpStatus
 import org.springframework.security.crypto.password.PasswordEncoder
@@ -28,10 +25,8 @@ import org.springframework.web.server.ResponseStatusException
 class UserService(
   private val userRepository: UserRepository,
   private val roleRepository: RoleRepository,
-  private val userDpmRepository: UserDpmRepository,
   private val authService: AuthService,
   private val passwordEncoder: PasswordEncoder,
-  private val emailService: EmailService,
   private val entityManager: EntityManager,
   private val accessService: AccessService
 ) {
@@ -79,7 +74,7 @@ class UserService(
     val admin = lockProfile(id)
     val user = userRepository.findById(id).orElseThrow { UserNotFoundException(id) }
 
-    val email = dto.email?.trim()
+    val email = dto.email?.let(::profileEmail)
     if (email != null) {
       if (dto.addressRevision != user.addressRevision) {
         throw StaleAddressException()
@@ -118,7 +113,7 @@ class UserService(
     val manager = userRepository.findByIdAndEnabledTrue(managerId)
         ?.takeIf { it.hasAnyRole(RoleName.MANAGER, RoleName.ADMIN) }
         ?: throw ResponseStatusException(HttpStatus.BAD_REQUEST)
-    val email = requireNotNull(userDto.email).trim()
+    val email = profileEmail(userDto.email)
     requireAvailable(email, null)
 
     val role = roleFor(userDto.role.orEmpty())
@@ -142,6 +137,9 @@ class UserService(
     accessService.enqueueSetup(requireNotNull(saved.id))
   }
 
+  private fun profileEmail(value: String?): String =
+      value?.trim()?.takeIf { it.isNotEmpty() } ?: throw ResponseStatusException(HttpStatus.BAD_REQUEST)
+
   private fun requireAvailable(email: String, exceptId: Int?) {
     if (userRepository.addressTaken(email, exceptId)) throw UserAlreadyExistsException()
   }
@@ -157,51 +155,7 @@ class UserService(
     throw error
   }
 
-  @Transactional(isolation = Isolation.READ_COMMITTED)
-  fun resetPointBalances() {
-    // Keep the same employment scope for both updates. Lock in approval order
-    // and recheck the actor after any wait for accounts or credentials.
-    userRepository.lockProfileWrites()
-    val actor = requireNotNull(authService.getCurrentUser().id)
-    entityManager.createNativeQuery("SELECT id FROM users WHERE id = :actor OR fulltime = false ORDER BY id FOR UPDATE")
-        .setParameter("actor", actor).resultList
-    freshAdmin()
-    LOGGER.info("Resetting part-timer point balances")
-    userRepository.resetPartTimerPoints()
-    userDpmRepository.ignorePartTimerDpms()
-  }
-
-  @Transactional(isolation = Isolation.READ_COMMITTED)
-  fun deleteUser(id: Int) {
-    val currentUser = lockProfile(id)
-    val deletedUser = userRepository.findById(id).orElseThrow { UserNotFoundException(id) }
-    if (currentUser.id == deletedUser.id) throw SelfDeleteException()
-    if (userRepository.countByManagerId(id) != 0L) throw ResponseStatusException(HttpStatus.CONFLICT)
-
-    userDpmRepository.deleteByUser(deletedUser)
-    userDpmRepository.changeCreatedUser(currentUser, deletedUser)
-    userRepository.delete(deletedUser)
-  }
-
-  fun sendPointsEmail(id: Int) {
-    val user = userRepository.findById(id).orElseThrow { UserNotFoundException(id) }
-    val manager = user.manager!!
-    emailService
-      .sendPointsEmail(
-        user.username!!,
-        PointsBalanceEmail(
-          user.firstname!!,
-          "${manager.firstname!!} ${manager.lastname!!}",
-          user.points!!
-        )
-      )
-      .thenRun { LOGGER.info("Points email sent to ${user.username!!}") }
-  }
-
-  fun sendPointsEmailAll() = userRepository.findAll().forEach { sendPointsEmail(it.id!!) }
-
   companion object {
-    private val LOGGER = LoggerFactory.getLogger(UserService::class.java)
     private val random = SecureRandom()
   }
 }

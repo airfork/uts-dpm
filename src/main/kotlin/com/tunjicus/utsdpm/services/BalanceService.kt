@@ -71,13 +71,21 @@ class BalanceService(
     lockWriter()
     lockAccounts(owner, recipientId)
     val changes = db.query("""
-        select * from balance_effects where recipient_id=? order by occurred_at desc, effect_id desc
+        select request_id, actor_id, kind, occurred_at, balance_before, adjustment, balance_after,
+               closed, reason, event_id, null::int as hidden, effect_id
+        from balance_effects where recipient_id=?
+        union all
+        select request_id, actor_id, 'RESET', occurred_at, balance_before, -balance_before::int, 0,
+               0, null, null, hidden, effect_id
+        from reset_effects where recipient_id=?
+        order by occurred_at desc, effect_id desc
     """, { row, _ ->
       BalanceChange(row.getObject("request_id", UUID::class.java), row.getInt("actor_id"),
-          BalanceKind.valueOf(row.getString("kind")), row.getTimestamp("occurred_at").toInstant().toString(),
+          row.getString("kind"), row.getTimestamp("occurred_at").toInstant().toString(),
           row.getInt("balance_before"), row.getInt("adjustment"), row.getInt("balance_after"),
-          row.getInt("closed"), row.getString("reason"), row.getObject("event_id", Int::class.javaObjectType))
-    }, recipientId)
+          row.getInt("closed"), row.getString("reason"), row.getObject("event_id", Int::class.javaObjectType),
+          row.getObject("hidden", Int::class.javaObjectType))
+    }, recipientId, recipientId)
     return BalanceState(outstanding(owner.accountId, recipientId), changes)
   }
 

@@ -219,6 +219,40 @@ class AccessTest {
   }
 
   @Test
+  fun waitingRequestLeavesUnrelatedExpiredLinksUnlockedForAccountRemoval() {
+    PairedServer(port = 0).use { server ->
+      server.start()
+      with(server) {
+        // Keep the scheduled worker on the fixture clock from delivering the seed link.
+        synchronized(access) {
+          access.request("alex-a@example.invalid")
+          val later = later(Duration.ofHours(1))
+          val waiting = TransactionTemplate(transactions).execute {
+            db.queryForList("select id from users order by id for update")
+            val request = CompletableFuture.runAsync { later.request(driver) }
+            await().pollInSameThread().atMost(10, TimeUnit.SECONDS).until {
+              request.isDone || db.queryForObject("""
+                  select exists(select from pg_locks where locktype='transactionid' and not granted
+                      and transactionid=pg_current_xact_id()::xid)
+              """, Boolean::class.java) == true
+            }
+            assertThat(request).isNotDone()
+            // A cascade must be able to take this lock while the request waits for user 8.
+            assertThat(db.queryForList("select id from access_links where user_id=9 for update skip locked"))
+                .hasSize(1)
+            request
+          }
+          waiting!!.get(10, TimeUnit.SECONDS)
+          later.drain()
+          assertThat(mail.single().to).isEqualTo(driver)
+          assertThat(db.queryForList("select user_id from access_links", Int::class.javaObjectType))
+              .containsExactly(8)
+        }
+      }
+    }
+  }
+
+  @Test
   fun adminResendWaitsForProfileEditBeforeChargingQuotaOrQueuing() {
     PairedServer(port = 0).use { server ->
       server.start()

@@ -53,6 +53,10 @@ class RosterReadService(private val db: JdbcTemplate) {
           startTime = row.getObject("start_time", LocalTime::class.java).format(timeFormat),
           endTime = row.getObject("end_time", LocalTime::class.java).format(timeFormat),
           notes = row.getString("notes"),
+          authorId = row.getObject("author_id", Int::class.javaObjectType),
+          reset = row.getTimestamp("reset_at")?.let {
+            RosterClosure(row.getInt("reset_by"), it.toInstant().toString())
+          },
           authorName = row.getString("author_name"),
           source = row.getString("source"),
           status = MiscHelpers.generateDpmStatusMessage(

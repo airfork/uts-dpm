@@ -9,21 +9,31 @@ import com.tunjicus.utsdpm.configs.EmailProperties
 import com.tunjicus.utsdpm.models.AccessEmail
 import com.tunjicus.utsdpm.models.DpmReceivedEmail
 import com.tunjicus.utsdpm.models.PointsBalanceEmail
+import feign.FeignException
 import feign.Request
 import feign.Retryer
 import freemarker.template.Configuration
 import java.net.URI
+import java.time.Instant
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Lazy
 import org.springframework.context.annotation.Profile
 import org.springframework.core.env.Environment
-import org.springframework.scheduling.annotation.Async
 import org.springframework.stereotype.Service
 import org.springframework.ui.freemarker.FreeMarkerTemplateUtils
+
+data class BalanceNotice(
+    val address: String,
+    val points: Int,
+    val capturedAt: Instant,
+    val managerName: String?,
+    val managerEmail: String?,
+)
+
+class BalanceMailRejected : RuntimeException()
 
 fun interface MailTransport {
   fun send(to: String, subject: String, html: String, text: String?)
@@ -76,22 +86,27 @@ class EmailService(
 ) {
   private val home = app.baseUrl.trimEnd('/') + "/"
   private val dateFormat = DateTimeFormatter.ofPattern("MMM d, uuuu", Locale.US)
+  private val snapshotFormat = DateTimeFormatter.ofPattern("MMM d, uuuu 'at' h:mm a z", Locale.US)
+      .withZone(TimeService.ZONE_ID)
   private val address = Regex("""[^@,;<>\s]+@[^@,;<>\s]+""")
+
+  private fun points(amount: Int): String {
+    val signed = if (amount > 0) "+$amount" else amount.toString().replace('-', '−')
+    return if (amount == 1 || amount == -1) "$signed point" else "$signed points"
+  }
+
+  private fun contact(name: String?, email: String?): String? =
+      if (email != null && address.matches(email)) listOfNotNull(name, email).joinToString(" · ")
+      else support.takeIf(address::matches)
 
   // The outbox holds its locks until this synchronous transport confirms acceptance.
   fun sendDecision(notice: MailNotice) {
     check(notice.address.matches(address)) { "A single recipient address is required" }
-    val manager = notice.managerEmail?.takeIf(address::matches)
-    val contact = if (manager != null) {
-      listOfNotNull(notice.managerName, manager).joinToString(" · ")
-    } else {
-      check(support.matches(address)) { "No manager or staffed support address available" }
-      support
+    val contact = checkNotNull(contact(notice.managerName, notice.managerEmail)) {
+      "No manager or staffed support address available"
     }
     val reversal = notice.decision == Decision.REVERSE
     val detail = !reversal && !notice.agedOut
-    val amount = notice.adjustment
-    val signed = if (amount > 0) "+$amount" else amount.toString().replace('-', '−')
     val model = DpmReceivedEmail(
         subject = when {
           reversal -> "A DPM has been reversed"
@@ -104,7 +119,7 @@ class EmailService(
           else -> ""
         },
         typeName = notice.typeName,
-        change = if (amount == 1 || amount == -1) "$signed point" else "$signed points",
+        change = points(notice.adjustment),
         shiftDate = notice.date.format(dateFormat),
         block = notice.block,
         contact = contact,
@@ -115,9 +130,26 @@ class EmailService(
     transport.send(recipient(notice.address), model.subject, html, model.plainText())
   }
 
-  @Async
-  fun sendPointsEmail(to: String, model: PointsBalanceEmail): CompletableFuture<Void> =
-      sendEmail(to, generatePointsBalanceEmail(model), "DPM Points Balance")
+  // False means the message was held before transport. A missing acceptance
+  // or any ambiguous error propagates to the worker with its durable claim intact.
+  fun sendBalance(notice: BalanceNotice): Boolean {
+    if (!address.matches(notice.address)) return false
+    val contact = contact(notice.managerName, notice.managerEmail) ?: return false
+    val model = PointsBalanceEmail(points(notice.points), snapshotFormat.format(notice.capturedAt), contact, home)
+    val html = FreeMarkerTemplateUtils.processTemplateIntoString(
+        fmConfiguration.getTemplate("points-balance.ftlh"), model)
+    try {
+      transport.send(recipient(notice.address), model.subject, html, model.plainText())
+    } catch (failure: FeignException) {
+      // Only explicit request refusals. In particular, a timeout or a
+      // server-side error can occur after the provider accepted the message.
+      when (failure.status()) {
+        400, 401, 403, 404, 413, 422, 429 -> throw BalanceMailRejected()
+        else -> throw failure
+      }
+    }
+    return true
+  }
 
   // Return only when the provider confirms acceptance, under the access worker's locks.
   fun sendAccess(to: String, setup: Boolean, token: String) {
@@ -137,13 +169,4 @@ class EmailService(
 
   private fun recipient(to: String) =
       if (environment.activeProfiles.contains("local")) emailProperties.override else to
-
-  private fun sendEmail(to: String, html: String, subject: String): CompletableFuture<Void> {
-    transport.send(recipient(to), subject, html, null)
-    return CompletableFuture.completedFuture(null)
-  }
-
-  private fun generatePointsBalanceEmail(model: PointsBalanceEmail): String =
-      FreeMarkerTemplateUtils.processTemplateIntoString(
-          fmConfiguration.getTemplate("points-balance.ftlh"), model.toMap())
 }

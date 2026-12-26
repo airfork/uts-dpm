@@ -56,6 +56,22 @@ class UserProfileTest {
         return result!!.get(10, TimeUnit.SECONDS)
       }
 
+      // MVC returns 404/405 for retired routes. Container error dispatch can instead
+      // challenge /error with 401, so prove the token is valid and inspect the effects.
+      assertThat(profile(8)["points"].asInt()).isEqualTo(4)
+      fun balances() = db.queryForList("select id, points, revision from users order by id")
+      fun events() = db.queryForList("select * from user_dpms order by user_dpm_id")
+      val accountsBefore = balances()
+      val eventsBefore = events()
+      assertThat(request("DELETE", "users/8", token = admin).statusCode()).isIn(405, 401)
+      assertThat(request("PATCH", "users/points/reset", token = admin).statusCode()).isIn(404, 401)
+      assertThat(request("GET", "users/8/points", token = admin).statusCode()).isIn(404, 401)
+      assertThat(request("GET", "users/points", token = admin).statusCode()).isEqualTo(404)
+      server.drain()
+      assertThat(server.mail).isEmpty()
+      assertThat(balances()).isEqualTo(accountsBefore)
+      assertThat(events()).isEqualTo(eventsBefore)
+
       assertThat(request("GET", "users/8", token = manager).statusCode()).isEqualTo(403)
       assertThat(request("PATCH", "users/8", """{"firstname":"Changed"}""", manager).statusCode()).isEqualTo(403)
       assertThat(create(""""manager":"Morgan Brooks"""")).isEqualTo(400)
@@ -75,13 +91,8 @@ class UserProfileTest {
       assertThat(profile(1)["reportCount"].asInt()).isEqualTo(
           db.queryForObject("select count(*) from users where managerid=1", Int::class.java))
       assertThat(profile(4)["reportCount"].asInt()).isEqualTo(2)
-      assertThat(request("DELETE", "users/4", token = admin).statusCode()).isEqualTo(409)
       assertThat(patch(8, """{"manager":"Test Account","firstname":"Changed"}""")).isEqualTo(400)
       assertThat(patch(8, """{"managerId":5}""")).isEqualTo(400)
-      assertThat(queueBehind("update users set managerid=2 where id=9") {
-        request("DELETE", "users/2", token = admin).statusCode()
-      }).isEqualTo(409)
-      assertThat(profile(9)["managerId"].asInt()).isEqualTo(2)
       assertThat(patch(8, """{"firstname":"  ","lastname":"Wrong"}""")).isEqualTo(400)
       assertThat(patch(8, """{"lastname":""}""")).isEqualTo(400)
       val driver = profile(8)
@@ -96,23 +107,9 @@ class UserProfileTest {
       assertThat(patch(4, """{"role":"Driver","revision":${profile(4)["revision"]}}""")).isEqualTo(409)
       assertThat(profile(4)["role"].asText()).isEqualTo("Manager")
 
-      // A reset must recheck authority after a lock wait before changing any account or DPM.
-      fun reset() = request("PATCH", "users/points/reset", token = admin).statusCode()
-      assertThat(queueBehind("delete from user_roles where user_id=1") { reset() }).isIn(401, 403)
-      assertThat(db.queryForObject("select points from users where id=8", Int::class.java)).isEqualTo(4)
-      assertThat(db.queryForObject("select ignored from user_dpms where user_dpm_id=1", Boolean::class.java)).isFalse()
-      db.update("insert into user_roles (user_id, role_id) select 1, role_id from roles where name='ADMIN'")
-
-      // A full-time account becomes part-time while reset waits. Both updates must see the change.
-      db.update("update users set fulltime=true where id=8")
-      assertThat(queueBehind("update users set fulltime=false where id=8") { reset() }).isEqualTo(200)
-      assertThat(profile(8)["points"].asInt()).isZero()
-      assertThat(db.queryForObject("select ignored from user_dpms where user_dpm_id=1", Boolean::class.java)).isTrue()
-      assertThat(db.queryForObject("select ignored from user_dpms where user_dpm_id=2", Boolean::class.java)).isFalse()
-
-      assertThat(patch(8, """{"firstname":"Edited","points":4}""")).isEqualTo(400)
+      assertThat(patch(8, """{"firstname":"Edited","points":0}""")).isEqualTo(400)
       assertThat(patch(8, """{"firstname":"Edited","fullTime":true}""")).isEqualTo(400)
-      assertThat(profile(8)["points"].asInt()).isZero()
+      assertThat(profile(8)["points"].asInt()).isEqualTo(4)
       assertThat(profile(8)["fullTime"].asBoolean()).isFalse()
       assertThat(profile(8)["firstname"].asText()).isEqualTo("Ray")
 

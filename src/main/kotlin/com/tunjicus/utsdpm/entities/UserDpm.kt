@@ -60,7 +60,8 @@ class UserDpm {
     originalSuggestion = requireNotNull(points)
   }
 
-  @ManyToOne(fetch = FetchType.LAZY, optional = false)
+  // Account removal detaches this link while preserving the recorded author.
+  @ManyToOne(fetch = FetchType.LAZY)
   @JoinColumn(name = "create_id")
   var createdUser: User? = null
 

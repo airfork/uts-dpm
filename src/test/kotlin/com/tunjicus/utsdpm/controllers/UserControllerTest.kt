@@ -145,10 +145,12 @@ class UserControllerTest {
 
   @Test
   @WithMockUser(roles = ["ADMIN"])
-  fun `should delete user on DELETE users by id`() {
-    mockMvc.perform(delete("/api/users/1")).andExpect(status().isOk)
-
-    verify(userService).deleteUser(1)
+  fun `legacy account removal and point balance routes never invoke a service even for admins`() {
+    mockMvc.perform(delete("/api/users/1")).andExpect(status().isMethodNotAllowed)
+    mockMvc.perform(patch("/api/users/points/reset")).andExpect(status().isNotFound)
+    mockMvc.perform(get("/api/users/1/points")).andExpect(status().isNotFound)
+    mockMvc.perform(get("/api/users/points")).andExpect(status().isNotFound)
+    verifyNoInteractions(userService)
   }
 
   @Test
@@ -166,22 +168,6 @@ class UserControllerTest {
         .andExpect(jsonPath("$[1]").value("Manager Two"))
 
     verify(userService).getManagers()
-  }
-
-  @Test
-  @WithMockUser(roles = ["ADMIN"])
-  fun `should reset point balances on PATCH users points reset`() {
-    mockMvc.perform(patch("/api/users/points/reset")).andExpect(status().isOk)
-
-    verify(userService).resetPointBalances()
-  }
-
-  @Test
-  @WithMockUser(roles = ["ADMIN"])
-  fun `should send points email on GET users by id points`() {
-    mockMvc.perform(get("/api/users/1/points")).andExpect(status().isOk)
-
-    verify(userService).sendPointsEmail(1)
   }
 
   @Test

@@ -43,6 +43,8 @@ data class RosterEvent(
     val decisions: List<RosterDecision>,
     val revision: Long?,
     val closure: RosterClosure?,
+    val reset: RosterClosure?,
+    val authorId: Int?,
 )
 
 data class RosterClosure(val actorId: Int, val occurredAt: String)

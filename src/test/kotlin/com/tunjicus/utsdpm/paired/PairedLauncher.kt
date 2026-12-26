@@ -39,6 +39,7 @@ fun main(args: Array<String>) {
           when (command) {
             "ready" -> server.ready()
             "restart" -> server.restart()
+            "mixed-mail" -> server.mail.simulateMixedResults()
             "advance-hour" -> server.advanceHour()
             "reset" -> server.restart(reset = true)
             "drain", "mail", "facts" -> server.drain()
@@ -48,7 +49,7 @@ fun main(args: Array<String>) {
           val reply = when (command) {
             "mail" -> ObjectMapper().writeValueAsString(server.mail)
             "facts" -> ObjectMapper().writeValueAsString(server.facts())
-            else -> """{"schema":5,"fixture":5,"mail":${server.mail.size}}"""
+            else -> """{"schema":6,"fixture":6,"mail":${server.mail.size}}"""
           }
           Channels.newWriter(client, Charsets.UTF_8).apply { write(reply); flush() }
           if (command == "stop") return

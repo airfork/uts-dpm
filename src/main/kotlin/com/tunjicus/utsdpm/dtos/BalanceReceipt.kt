@@ -72,7 +72,7 @@ data class BalanceReceipt(
 data class BalanceChange(
     val requestId: UUID,
     val actorId: Int,
-    val kind: BalanceKind,
+    val kind: String,
     val occurredAt: String,
     val before: Int,
     val delta: Int,
@@ -80,6 +80,7 @@ data class BalanceChange(
     val closed: Int,
     val reason: String?,
     val eventId: Int?,
+    val hidden: Int?,
 )
 
 data class BalanceState(val outstanding: List<BalanceReceipt>, val changes: List<BalanceChange>)

@@ -1,7 +1,7 @@
 package com.tunjicus.utsdpm.paired
 
 import com.fasterxml.jackson.databind.ObjectMapper
-import com.tunjicus.utsdpm.models.PointsBalanceEmail
+import com.tunjicus.utsdpm.services.BalanceNotice
 import com.tunjicus.utsdpm.services.EmailService
 import com.tunjicus.utsdpm.services.ShiftProvider
 import java.net.URI
@@ -74,7 +74,8 @@ class PairedServerTest {
 
       jdbc().update("UPDATE users SET points=7 WHERE username='driver@example.invalid'")
       server.context.getBean(EmailService::class.java)
-          .sendPointsEmail("driver@example.invalid", PointsBalanceEmail("Ray", "Morgan", 7)).join()
+          .sendBalance(BalanceNotice("driver@example.invalid", 7, Instant.parse("2026-12-25T17:00:00Z"),
+              "Morgan", "manager@example.invalid"))
       server.advanceHour()
       server.restart()
       assertThat(server.context.getBean(Clock::class.java).instant()).isEqualTo(Instant.parse("2026-12-25T18:00:00Z"))
@@ -86,7 +87,7 @@ class PairedServerTest {
       assertThat(balance()).isEqualTo(4)
       assertThat(server.mail).isEmpty()
       assertThat(read("auth/session").statusCode()).isEqualTo(401)
-      jdbc().update("UPDATE paired_fixture SET version=6")
+      jdbc().update("UPDATE paired_fixture SET version=7")
       assertThrows<IllegalStateException> { server.ready() }
     }
   }

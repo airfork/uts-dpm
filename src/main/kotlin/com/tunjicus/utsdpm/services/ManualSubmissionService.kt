@@ -29,6 +29,9 @@ class ManualSubmissionService(
   private val timeFormat = DateTimeFormatter.ofPattern("HHmm")
 
   fun register(owner: Int, id: UUID, input: ManualInput): ManualReceipt {
+    // Account deletion locks the receipt table exclusively before users.
+    // Acquire the INSERT's table lock early to preserve that order.
+    db.execute("lock table manual_receipts in row exclusive mode")
     val reserved = db.update("""
         insert into submission_request_keys (owner_id, request_id) values (?, ?)
         on conflict do nothing

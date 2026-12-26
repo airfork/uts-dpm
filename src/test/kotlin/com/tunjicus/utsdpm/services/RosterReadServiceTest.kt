@@ -209,8 +209,15 @@ class RosterReadServiceTest {
         update user_dpms set disposition='CLOSED', ignored=true,
                closed_by=1, closed_at='2026-12-25 12:00:00-05' where user_dpm_id=11
     """)
+    db.update("""
+        update user_dpms set disposition='HIDDEN', ignored=true,
+               reset_by=1, reset_at='2026-12-25 12:00:00-05' where user_dpm_id=13
+    """)
     for (caller in listOf(admin, manager)) {
       val history = rows(caller)
+      assertThat(history.getValue(13).path("reset").path("actorId").asInt()).isEqualTo(1)
+      assertThat(history.getValue(13).path("authorId").asInt()).isEqualTo(1)
+      assertThat(history.getValue(14).has("reset")).isFalse()
       val closed = history.getValue(11)
       assertThat(closed["status"].asText()).isEqualTo("Closed")
       assertThat(closed["closure"]["actorId"].asInt()).isEqualTo(1)

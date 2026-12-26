@@ -57,7 +57,7 @@ class RedesignMigrationTest {
       return sql(tables.joinToString(" UNION ALL ", postfix = " ORDER BY 1, 2") {
         """
           SELECT '$it', to_jsonb(t) - ARRAY['revision','enabled','address_revision','credential_revision','source',
-            'author_id','author_name','original_suggestion','disposition','type_name','group_name','closed_by','closed_at'] FROM $it t
+            'author_id','author_name','original_suggestion','disposition','type_name','group_name','closed_by','closed_at','reset_at','reset_by'] FROM $it t
         """.trimIndent()
       })
     }
@@ -65,6 +65,41 @@ class RedesignMigrationTest {
     fun restartDatabase() {
       DockerClientFactory.instance().client().restartContainerCmd(containerId).exec()
       await().until { execInContainer("pg_isready", "-U", username).exitCode == 0 }
+    }
+  }
+
+  @Test
+  fun jobsUpgradePreservesAuthorAndAllowsOnlyTheLiveLinkToBeRemoved() {
+    Pg().use { pg ->
+      pg.start()
+      pg.legacy()
+      pg.runSql("-v", "acknowledge_legacy_days=on",
+          "-c", "BEGIN; CREATE TABLE redesign_schema(version integer primary key);",
+          "-f", "${pg.root}/migrations/001-days.sql", "-f", "${pg.root}/migrations/002-revisions.sql",
+          "-f", "${pg.root}/migrations/actions.sql", "-f", "${pg.root}/migrations/003-workflow.sql",
+          "-f", "${pg.root}/migrations/004-manual.sql", "-f", "${pg.root}/migrations/005-decisions.sql",
+          "-f", "${pg.root}/migrations/006-access.sql", "-f", "${pg.root}/migrations/007-links.sql",
+          "-f", "${pg.root}/migrations/008-roster.sql", "-f", "${pg.root}/migrations/009-transfers.sql",
+          "-f", "${pg.root}/migrations/010-balances.sql",
+          "-c", "INSERT INTO redesign_schema VALUES (5); COMMIT;")
+      val schema = pg.schema()
+      val revisions = "SELECT user_dpm_id, revision, approved, ignored, disposition FROM user_dpms ORDER BY 1"
+      val before = pg.sql(revisions)
+      assertThat(before).isNotEmpty()
+      pg.migrate("-v", "rehearsal_rollback=on")
+      assertThat(pg.schema()).isEqualTo(schema)
+      assertThat(pg.sql("SELECT version FROM redesign_schema")).isEqualTo("5")
+      pg.migrate()
+      pg.migrate()
+      assertThat(pg.sql("SELECT version FROM redesign_schema")).isEqualTo("6")
+      assertThat(pg.sql(revisions)).isEqualTo(before)
+      val authors = "SELECT user_dpm_id,author_id,author_name FROM user_dpms ORDER BY 1"
+      val saved = pg.sql(authors)
+      pg.sql("UPDATE user_dpms SET create_id=NULL")
+      assertThat(pg.sql(authors)).isEqualTo(saved)
+      assertThat(pg.sql("SELECT count(*) FROM user_dpms WHERE reset_at IS NOT NULL OR reset_by IS NOT NULL")).isEqualTo("0")
+      assertThat(pg.sql("SELECT count(*) FROM admin_jobs")).isEqualTo("0")
+      assertThat(pg.sql("SELECT count(*) FROM balance_messages")).isEqualTo("0")
     }
   }
 
@@ -90,7 +125,7 @@ class RedesignMigrationTest {
       assertThat(pg.sql("SELECT version FROM redesign_schema")).isEqualTo("4")
       pg.migrate()
       pg.migrate()
-      assertThat(pg.sql("SELECT version FROM redesign_schema")).isEqualTo("5")
+      assertThat(pg.sql("SELECT version FROM redesign_schema")).isEqualTo("6")
       assertThat(pg.sql(revisions)).isEqualTo(before)
       assertThat(pg.sql("SELECT count(*) FROM user_dpms WHERE closed_at IS NOT NULL OR closed_by IS NOT NULL"))
           .isEqualTo("0")
@@ -114,7 +149,7 @@ class RedesignMigrationTest {
       assertThat(pg.schema()).isEqualTo(before)
       pg.migrate()
       pg.migrate()
-      assertThat(pg.sql("SELECT version FROM redesign_schema")).isEqualTo("5")
+      assertThat(pg.sql("SELECT version FROM redesign_schema")).isEqualTo("6")
       val query = "SELECT revision, address_revision, credential_revision FROM users WHERE id="
       val other = pg.sql(query + "2")
       pg.sql("UPDATE user_roles SET role_id=role_id WHERE user_id=1")
@@ -146,7 +181,7 @@ class RedesignMigrationTest {
       assertThat(pg.sql("SELECT version FROM redesign_schema")).isEqualTo("2")
       pg.migrate()
       pg.migrate()
-      assertThat(pg.sql("SELECT version FROM redesign_schema")).isEqualTo("5")
+      assertThat(pg.sql("SELECT version FROM redesign_schema")).isEqualTo("6")
       assertThat(pg.legacyFacts()).isEqualTo(before)
       assertThat(pg.psql("-c", "UPDATE users SET username='test@account.com' WHERE id=3").exitCode)
           .isNotZero()
@@ -181,7 +216,7 @@ class RedesignMigrationTest {
       assertThat(pg.sql("SELECT version FROM redesign_schema")).isEqualTo("1")
       pg.migrate()
       pg.migrate()
-      assertThat(pg.sql("SELECT version FROM redesign_schema")).isEqualTo("5")
+      assertThat(pg.sql("SELECT version FROM redesign_schema")).isEqualTo("6")
       assertThat(pg.legacyFacts()).isEqualTo(before)
       assertThat(pg.sql("SELECT status FROM submission_receipts")).isEqualTo("REGISTERED")
       pg.sql("UPDATE dpms SET name='Edited' WHERE dpm_id=6")
@@ -198,7 +233,7 @@ class RedesignMigrationTest {
       pg.copy("db_scripts")
       pg.runSql("-f", "${pg.root}/init.sql")
       assertThat(pg.sql("SELECT to_regclass('redesign_schema')")).isEqualTo("redesign_schema")
-      assertThat(pg.sql("SELECT version FROM redesign_schema")).isEqualTo("5")
+      assertThat(pg.sql("SELECT version FROM redesign_schema")).isEqualTo("6")
       val before = pg.legacyFacts()
       assertThat(pg.psql("-v", "ON_ERROR_STOP=0", "-f", "${pg.root}/init.sql").exitCode).isNotZero()
       assertThat(pg.legacyFacts()).isEqualTo(before)
@@ -231,7 +266,7 @@ class RedesignMigrationTest {
       pg.migrate()
       assertThat(pg.schema()).isEqualTo(clean)
       assertThat(pg.legacyFacts()).isEqualTo(before)
-      assertThat(pg.sql("SELECT version FROM redesign_schema")).isEqualTo("5")
+      assertThat(pg.sql("SELECT version FROM redesign_schema")).isEqualTo("6")
       assertThat(pg.sql("""
           SELECT count(*) FROM user_dpms WHERE source IS NULL AND original_suggestion IS NULL
             AND disposition IS NULL AND author_id = 1 AND author_name = 'Test Admin' AND revision = 0
@@ -242,7 +277,7 @@ class RedesignMigrationTest {
       assertThat(pg.legacyFacts()).isEqualTo(before)
       assertThat(pg.sql("SELECT day, details_available FROM autogen_days ORDER BY day").lines())
           .containsExactly("2026-12-24|f", "2026-12-25|f")
-      pg.sql("INSERT INTO redesign_schema VALUES (6)")
+      pg.sql("INSERT INTO redesign_schema VALUES (7)")
       assertThat(pg.psql("-f", pg.upgrade).exitCode).isNotZero()
     }
   }

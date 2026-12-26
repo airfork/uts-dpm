@@ -5,7 +5,6 @@ import com.tunjicus.utsdpm.entities.UserDpm
 import org.springframework.data.domain.Page
 import org.springframework.data.domain.Pageable
 import org.springframework.data.jpa.repository.JpaRepository
-import org.springframework.data.jpa.repository.Modifying
 import org.springframework.data.jpa.repository.Query
 import org.springframework.data.repository.PagingAndSortingRepository
 import org.springframework.data.repository.query.Param
@@ -54,20 +53,4 @@ interface UserDpmRepository :
   ): Collection<UserDpm>
 
   fun findAllByUserOrderByCreatedAtDesc(user: User, pageable: Pageable): Page<UserDpm>
-
-  @Modifying
-  @Query(
-      "UPDATE user_dpms d " +
-          "SET ignored = TRUE " +
-          "WHERE d.user_id IN " +
-          "(SELECT id FROM users WHERE fulltime = FALSE) " +
-          "AND d.approved = TRUE",
-      nativeQuery = true)
-  fun ignorePartTimerDpms()
-
-  @Modifying fun deleteByUser(user: User)
-
-  @Modifying
-  @Query("UPDATE UserDpm d SET d.createdUser=:new WHERE d.createdUser=:old")
-  fun changeCreatedUser(new: User, old: User)
 }
