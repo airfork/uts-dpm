@@ -277,7 +277,6 @@ class SubmissionReceiptService(
   private fun decide(receipt: SubmissionReceipt, recipient: Account) {
     val action = receipt.action
     val reverse = action.decision == Decision.REVERSE
-    val deny = action.decision == Decision.DENY
     // authorize() already holds these locks. A changed event can still tell
     // the losing reviewer which disposition actually won.
     val event = db.query("""
@@ -317,20 +316,8 @@ class SubmissionReceiptService(
       Decision.DENY -> "DENIED"
       Decision.REVERSE -> "REVERSED"
     }
-    if (!deny) db.update("update users set points=? where id=?", after, recipient.id)
-    db.update("update user_dpms set points=?, approved=?, ignored=?, disposition=? where user_dpm_id=?",
-        recorded, !deny, reverse || deny, outcome, action.eventId)
-    db.update("""
-        insert into decision_effects
-          (actor_id, request_id, recipient_id, event_id, decision, decided_at,
-           recorded_points, balance_before, adjustment, balance_after)
-        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    """, receipt.ownerId, receipt.requestId, recipient.id, action.eventId, action.decision.name,
-        now, recorded, recipient.points, delta, after)
-    if (!deny) db.update("""
-        insert into mail_outbox (reference, event_id, recipient_id, decision, address_revision)
-        values (?, ?, ?, ?, ?)
-    """, UUID.randomUUID(), action.eventId, recipient.id, action.decision.name, recipient.addressRevision)
+    db.persistDecision(receipt.ownerId, receipt.requestId, action, recipient.addressRevision,
+        now, recorded, recipient.points, delta, after, outcome)
     db.update("""
         update submission_receipts set status='APPLIED', balance_after=?, resolved_at=?, outcome=?, final_points=?
         where owner_id=? and request_id=?
@@ -344,4 +331,28 @@ class SubmissionReceiptService(
     """, reason, now, event.outcome, event.points.takeIf { event.outcome != null },
         receipt.ownerId, receipt.requestId)
   }
+}
+
+// Both review protocols already hold account and event locks. Use the caller's
+// transaction so the balance, decision, outbox and private receipt commit together.
+internal fun JdbcTemplate.persistDecision(
+    actorId: Int, requestId: UUID, action: SubmissionAction, addressRevision: Long,
+    now: Timestamp, recorded: Int, before: Int, delta: Int, after: Int, outcome: String,
+) {
+  val deny = action.decision == Decision.DENY
+  val reverse = action.decision == Decision.REVERSE
+  if (!deny) update("update users set points=? where id=?", after, action.recipientId)
+  update("update user_dpms set points=?, approved=?, ignored=?, disposition=? where user_dpm_id=?",
+      recorded, !deny, reverse || deny, outcome, action.eventId)
+  update("""
+      insert into decision_effects
+        (actor_id, request_id, recipient_id, event_id, decision, decided_at,
+         recorded_points, balance_before, adjustment, balance_after)
+      values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  """, actorId, requestId, action.recipientId, action.eventId, action.decision.name,
+      now, recorded, before, delta, after)
+  if (!deny) update("""
+      insert into mail_outbox (reference, event_id, recipient_id, decision, address_revision)
+      values (?, ?, ?, ?, ?)
+  """, UUID.randomUUID(), action.eventId, action.recipientId, action.decision.name, addressRevision)
 }

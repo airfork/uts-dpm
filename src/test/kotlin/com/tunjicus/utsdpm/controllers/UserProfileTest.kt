@@ -44,11 +44,12 @@ class UserProfileTest {
           db.queryForList("select pg_advisory_xact_lock(11706,1)")
           val waiting = CompletableFuture.supplyAsync(request)
           await().atMost(10, TimeUnit.SECONDS).until {
-            db.queryForObject("""
+            waiting.isDone || db.queryForObject("""
                 select exists (select from pg_locks where locktype='advisory' and not granted
                   and classid=11706 and objid=1 and database=(select oid from pg_database where datname=current_database()))
             """, Boolean::class.java) == true
           }
+          assertThat(waiting).describedAs("Writer must wait for the shared profile lock").isNotDone()
           assertThat(db.update(sql)).isEqualTo(1)
           waiting
         }
@@ -65,7 +66,9 @@ class UserProfileTest {
         create(""""managerId":5""")
       }).isEqualTo(400)
       db.update("update users set enabled=true,firstname='Morgan',lastname='Brooks' where id=5")
-      assertThat(create(""""managerId":5""")).isEqualTo(201)
+      assertThat(create(""""managerId":5,"fullTime":true""")).isEqualTo(201)
+      assertThat(db.queryForObject("select fulltime from users where username='new@example.invalid'", Boolean::class.java))
+          .isTrue()
       assertThat(db.queryForObject("select managerid from users where username='new@example.invalid'", Int::class.java))
           .isEqualTo(5)
 
@@ -92,6 +95,26 @@ class UserProfileTest {
       assertThat(patch(1, """{"role":"Manager","revision":${profile(1)["revision"]}}""")).isEqualTo(403)
       assertThat(patch(4, """{"role":"Driver","revision":${profile(4)["revision"]}}""")).isEqualTo(409)
       assertThat(profile(4)["role"].asText()).isEqualTo("Manager")
+
+      // A reset must recheck authority after a lock wait before changing any account or DPM.
+      fun reset() = request("PATCH", "users/points/reset", token = admin).statusCode()
+      assertThat(queueBehind("delete from user_roles where user_id=1") { reset() }).isIn(401, 403)
+      assertThat(db.queryForObject("select points from users where id=8", Int::class.java)).isEqualTo(4)
+      assertThat(db.queryForObject("select ignored from user_dpms where user_dpm_id=1", Boolean::class.java)).isFalse()
+      db.update("insert into user_roles (user_id, role_id) select 1, role_id from roles where name='ADMIN'")
+
+      // A full-time account becomes part-time while reset waits. Both updates must see the change.
+      db.update("update users set fulltime=true where id=8")
+      assertThat(queueBehind("update users set fulltime=false where id=8") { reset() }).isEqualTo(200)
+      assertThat(profile(8)["points"].asInt()).isZero()
+      assertThat(db.queryForObject("select ignored from user_dpms where user_dpm_id=1", Boolean::class.java)).isTrue()
+      assertThat(db.queryForObject("select ignored from user_dpms where user_dpm_id=2", Boolean::class.java)).isFalse()
+
+      assertThat(patch(8, """{"firstname":"Edited","points":4}""")).isEqualTo(400)
+      assertThat(patch(8, """{"firstname":"Edited","fullTime":true}""")).isEqualTo(400)
+      assertThat(profile(8)["points"].asInt()).isZero()
+      assertThat(profile(8)["fullTime"].asBoolean()).isFalse()
+      assertThat(profile(8)["firstname"].asText()).isEqualTo("Ray")
 
       // Revoke admin rights after request authentication, while the writer is queued.
       assertThat(queueBehind("delete from user_roles where user_id=1") {

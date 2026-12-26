@@ -7,7 +7,7 @@ Run `./paired.sh start` in the foreground. In a second shell in the same checkou
 | Command | Expected behavior |
 | --- | --- |
 | `./paired.sh advance-hour` | Advance the synthetic service clock one hour. Restart preserves elapsed time and reset returns it to noon. |
-| `./paired.sh ready` | Verify schema and fixture version 4. Return both versions and the mail count as JSON. |
+| `./paired.sh ready` | Verify schema and fixture version 5. Return both versions and the mail count as JSON. |
 | `./paired.sh reset` | Drain work, close Spring, rebuild the owned database using `db_scripts/init.sql` and `src/test/resources/paired.sql`, empty the sink, invalidate tokens and restart. Run between scenarios. |
 | `./paired.sh restart` | Drain work and restart Spring while preserving the database, signing key and mail sink. |
 | `./paired.sh drain` | Wait for asynchronous mail and drain committed approval notices. |

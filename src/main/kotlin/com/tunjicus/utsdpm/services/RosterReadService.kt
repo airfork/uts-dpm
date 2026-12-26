@@ -1,12 +1,13 @@
 package com.tunjicus.utsdpm.services
 
+import com.tunjicus.utsdpm.dtos.RosterClosure
 import com.tunjicus.utsdpm.dtos.RosterDecision
 import com.tunjicus.utsdpm.dtos.RosterDirectory
 import com.tunjicus.utsdpm.dtos.RosterEvent
 import com.tunjicus.utsdpm.dtos.RosterHistory
 import com.tunjicus.utsdpm.dtos.RosterPerson
+import com.tunjicus.utsdpm.helpers.MiscHelpers
 import com.tunjicus.utsdpm.security.UserPrincipal
-import java.sql.ResultSet
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -54,29 +55,19 @@ class RosterReadService(private val db: JdbcTemplate) {
           notes = row.getString("notes"),
           authorName = row.getString("author_name"),
           source = row.getString("source"),
-          status = status(row),
+          status = MiscHelpers.generateDpmStatusMessage(
+              row.getBoolean("approved"), row.getBoolean("ignored"), row.getString("disposition")),
           suggestion = row.getObject("original_suggestion", Int::class.javaObjectType),
           // Keep any later reversal separate. Flags alone don't prove an amount was applied.
           applied = effects.firstOrNull { it.decision == "APPROVE" || it.decision == "DENY" }?.adjustment,
           decisions = effects,
+          revision = if (person.revision != null) row.getLong("revision") else null,
+          closure = row.getTimestamp("closed_at")?.let {
+            RosterClosure(row.getInt("closed_by"), it.toInstant().toString())
+          },
       )
     }, id)
     return RosterHistory(person, rows)
-  }
-
-  private fun status(row: ResultSet): String {
-    val disposition = row.getString("disposition")
-    val approved = row.getBoolean("approved")
-    val ignored = row.getBoolean("ignored")
-    return when {
-      disposition == "DENIED" -> "Denied"
-      disposition == "REVERSED" -> "Reversed"
-      disposition == "CLOSED" -> "Closed"
-      disposition == "HIDDEN" || (ignored && approved) -> "Hidden"
-      !ignored && approved && (disposition == null || disposition == "APPROVED") -> "Approved"
-      !ignored && !approved && (disposition == null || disposition == "PENDING") -> "Pending"
-      else -> "Closed · reason unavailable"
-    }
   }
 
   private fun people(caller: UserPrincipal, id: Int?): List<RosterPerson> {

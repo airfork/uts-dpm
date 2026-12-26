@@ -127,8 +127,8 @@ internal class PairedServer(private val port: Int = 8080) : AutoCloseable {
 
   fun ready() {
     val jdbc = context.getBean(JdbcTemplate::class.java)
-    check(jdbc.queryForObject("SELECT version FROM redesign_schema", Int::class.java) == 4)
-    check(jdbc.queryForObject("SELECT version FROM paired_fixture", Int::class.java) == 4)
+    check(jdbc.queryForObject("SELECT version FROM redesign_schema", Int::class.java) == 5)
+    check(jdbc.queryForObject("SELECT version FROM paired_fixture", Int::class.java) == 5)
   }
 
   // All @Async calls share the single worker. A queued barrier waits for previously submitted mail.

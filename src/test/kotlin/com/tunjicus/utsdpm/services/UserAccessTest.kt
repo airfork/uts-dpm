@@ -8,6 +8,7 @@ import com.tunjicus.utsdpm.repositories.UserRepository
 import com.tunjicus.utsdpm.security.UserPrincipal
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken
 import org.springframework.security.core.context.SecurityContextHolder
+import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import org.assertj.core.api.Assertions.assertThat
@@ -93,6 +94,33 @@ class UserAccessTest {
       }
       server.drain()
       assertThat(server.mail.single().to).isEqualTo(current)
+    }
+  }
+
+  @Test
+  fun nameEditCannotOverwriteAnApprovalCommittedAfterTheAccountWasRead() {
+    PairedServer(port = 0).use { server ->
+      server.start()
+      val users = server.context.getBean(UserService::class.java)
+      val repository = server.context.getBean(UserRepository::class.java)
+      val decisions = server.context.getBean(SubmissionReceiptService::class.java)
+      val tx = server.context.getBean(TransactionTemplate::class.java)
+      tx.executeWithoutResult {
+        // Keep the pre-approval account managed by the profile editor's JPA session.
+        val original = repository.findById(8).orElseThrow()
+        assertThat(original.points).isEqualTo(4)
+        val approved = CompletableFuture.supplyAsync {
+          val id = UUID.randomUUID()
+          val action = SubmissionAction(2, 8, 0, original.revision, Decision.APPROVE, proposedPoints = 2)
+          decisions.register(4, id, action)
+          decisions.execute(4, id)
+        }.get(10, TimeUnit.SECONDS)
+        assertThat(approved.balanceAfter).isEqualTo(6)
+        asAdmin(server) { users.updateUser(UserDetailDto().apply { firstname = "Renamed" }, 8) }
+      }
+      val saved = repository.findById(8).orElseThrow()
+      assertThat(saved.firstname).isEqualTo("Renamed")
+      assertThat(saved.points).isEqualTo(6)
     }
   }
 

@@ -86,7 +86,7 @@ class PairedServerTest {
       assertThat(balance()).isEqualTo(4)
       assertThat(server.mail).isEmpty()
       assertThat(read("auth/session").statusCode()).isEqualTo(401)
-      jdbc().update("UPDATE paired_fixture SET version=5")
+      jdbc().update("UPDATE paired_fixture SET version=6")
       assertThrows<IllegalStateException> { server.ready() }
     }
   }

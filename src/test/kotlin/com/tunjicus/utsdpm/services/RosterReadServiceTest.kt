@@ -200,6 +200,28 @@ class RosterReadServiceTest {
   }
 
   @Test
+  fun historyShowsOnlyRecordedClosureFactsAndKeepsRevisionsAdminOnly() {
+    val admin = token("test@account.com")
+    val manager = token("jane@doe.com")
+    fun rows(bearer: String) = read(bearer, "/9/history")["rows"].associateBy { it["id"].asInt() }
+    assertThat(rows(admin).getValue(19).path("revision").asLong(-1)).isZero()
+    db.update("""
+        update user_dpms set disposition='CLOSED', ignored=true,
+               closed_by=1, closed_at='2026-12-25 12:00:00-05' where user_dpm_id=11
+    """)
+    for (caller in listOf(admin, manager)) {
+      val history = rows(caller)
+      val closed = history.getValue(11)
+      assertThat(closed["status"].asText()).isEqualTo("Closed")
+      assertThat(closed["closure"]["actorId"].asInt()).isEqualTo(1)
+      assertThat(closed["closure"]["occurredAt"].asText()).isEqualTo("2026-12-25T17:00:00Z")
+      assertThat(history.getValue(17).has("closure")).isFalse()
+      if (caller == admin) assertThat(closed["revision"].asLong()).isEqualTo(1)
+      else assertThat(history.values.any { it.has("revision") }).isFalse()
+    }
+  }
+
+  @Test
   fun `history preserves old labels flags and separate effects for the selected recipient`() {
     db.update("""
         insert into decision_effects (actor_id, request_id, recipient_id, event_id, decision,

@@ -21,7 +21,6 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.web.server.ResponseStatusException
-import java.time.LocalTime
 
 class UserServiceTest : BaseIntegrationTest() {
   @Autowired private lateinit var userService: UserService
@@ -110,7 +109,6 @@ class UserServiceTest : BaseIntegrationTest() {
       email = "newemail@test.com"
       firstname = "NewFirst"
       lastname = "NewLast"
-      points = 20
     }
 
     userService.updateUser(dto, user.id!!)
@@ -121,46 +119,7 @@ class UserServiceTest : BaseIntegrationTest() {
     assertThat(updatedUser.username).isEqualTo("newemail@test.com")
     assertThat(updatedUser.firstname).isEqualTo("NewFirst")
     assertThat(updatedUser.lastname).isEqualTo("NewLast")
-    assertThat(updatedUser.points).isEqualTo(20)
-  }
-
-  @Test
-  @Transactional
-  fun `updateUser fullTime transition should reset points and ignore DPMs`() {
-    signInAsAdmin()
-    val role = createRole(RoleName.ANALYST)
-    val managerRole = createRole(RoleName.MANAGER)
-    val manager = createUser("Manager", "User", "manager@test.com", managerRole)
-    val user = createUser("Test", "User", "test@test.com", role, manager, fullTime = false, points = 15)
-    val adminUser = createUser("Admin", "User", "admin@test.com", managerRole)
-
-    val dpmGroup = createGroup("Test Group")
-    val dpm = createDpm("Test DPM", 10, dpmGroup)
-    userDpmRepository.save(com.tunjicus.utsdpm.entities.UserDpm().apply {
-      this.user = user
-      this.dpmType = dpm
-      this.createdUser = adminUser
-      this.approved = false
-      this.points = 10
-      this.startTime = LocalTime.of(10, 0)
-      this.endTime = LocalTime.of(11, 0)
-    })
-
-    val dto = UserDetailDto().apply {
-      fullTime = true
-    }
-
-    userService.updateUser(dto, user.id!!)
-    entityManager.flush()
-    entityManager.clear()
-
-    val updatedUser = userRepository.findById(user.id!!).get()
-    assertThat(updatedUser.fullTime).isTrue()
-    assertThat(updatedUser.points).isEqualTo(0)
-
-    val userDpms = userDpmRepository.findAll().filter { it.user?.id == user.id }
-    assertThat(userDpms).hasSize(1)
-    assertThat(userDpms.first().ignored).isTrue()
+    assertThat(updatedUser.points).isEqualTo(10)
   }
 
   @Test
@@ -224,6 +183,7 @@ class UserServiceTest : BaseIntegrationTest() {
     assertThat(createdUser!!.firstname).isEqualTo("New")
     assertThat(createdUser.lastname).isEqualTo("User")
     assertThat(createdUser.points).isEqualTo(0)
+    assertThat(createdUser.fullTime).isTrue()
     assertThat(createdUser.password).isNotNull()
     assertThat(createdUser.password).isNotEqualTo("newuser@test.com")
     assertThat(createdUser.changed).isFalse()
@@ -305,6 +265,7 @@ class UserServiceTest : BaseIntegrationTest() {
   @Test
   @Transactional
   fun `resetPointBalances should reset part-timer points`() {
+    signInAsAdmin()
     val role = createRole(RoleName.ANALYST)
     val managerRole = createRole(RoleName.MANAGER)
     val manager = createUser("Manager", "User", "manager@test.com", managerRole)
@@ -324,7 +285,7 @@ class UserServiceTest : BaseIntegrationTest() {
 
   @Test
   @Transactional
-  fun legacyBalancePaths() {
+  fun `bulk reset only hides part-time approvals and preserves pending DPMs`() {
     val admin = createUser("Test", "Admin", "admin@example.invalid", createRole(RoleName.ADMIN), changed = true)
     signInAsAdmin(admin)
     val role = createRole(RoleName.SUPERVISOR)
@@ -334,8 +295,8 @@ class UserServiceTest : BaseIntegrationTest() {
 
     data class Supervisor(val id: Int, val approvedId: Int, val pendingId: Int)
 
-    fun seedSupervisor(email: String): Supervisor {
-      val user = createUser("Test", "Supervisor", email, role, admin, fullTime = false, points = 4)
+    fun seedSupervisor(email: String, fullTime: Boolean): Supervisor {
+      val user = createUser("Test", "Supervisor", email, role, admin, fullTime = fullTime, points = 4)
       val approved = createUserDpm(user, admin, credit, points = 2, approved = true)
       val pending = createUserDpm(user, admin, debit, points = -1, approved = false)
       return Supervisor(user.id!!, approved.id!!, pending.id!!)
@@ -358,20 +319,8 @@ class UserServiceTest : BaseIntegrationTest() {
       assertThat(dpm.ignored).isEqualTo(ignored)
     }
 
-    val converted = seedSupervisor("converted@example.invalid")
-    val partTimer = seedSupervisor("parttimer@example.invalid")
-    flushAndClear()
-
-    userService.updateUser(UserDetailDto().apply { fullTime = true }, converted.id)
-    flushAndClear()
-
-    assertBalance(converted, points = 0, fullTime = true)
-    assertFlags(converted.approvedId, approved = true, ignored = false)
-    assertFlags(converted.pendingId, approved = false, ignored = true)
-    assertBalance(partTimer, points = 4, fullTime = false)
-    assertFlags(partTimer.approvedId, approved = true, ignored = false)
-    assertFlags(partTimer.pendingId, approved = false, ignored = false)
-
+    val fullTimer = seedSupervisor("fulltimer@example.invalid", fullTime = true)
+    val partTimer = seedSupervisor("parttimer@example.invalid", fullTime = false)
     flushAndClear()
     userService.resetPointBalances()
     flushAndClear()
@@ -379,9 +328,9 @@ class UserServiceTest : BaseIntegrationTest() {
     assertBalance(partTimer, points = 0, fullTime = false)
     assertFlags(partTimer.approvedId, approved = true, ignored = true)
     assertFlags(partTimer.pendingId, approved = false, ignored = false)
-    assertBalance(converted, points = 0, fullTime = true)
-    assertFlags(converted.approvedId, approved = true, ignored = false)
-    assertFlags(converted.pendingId, approved = false, ignored = true)
+    assertBalance(fullTimer, points = 4, fullTime = true)
+    assertFlags(fullTimer.approvedId, approved = true, ignored = false)
+    assertFlags(fullTimer.pendingId, approved = false, ignored = false)
   }
 
   @Test

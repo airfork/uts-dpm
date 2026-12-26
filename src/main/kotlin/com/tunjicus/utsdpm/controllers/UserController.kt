@@ -97,7 +97,7 @@ class UserController(private val userService: UserService) {
   }
 
   @Operation(
-    summary = "Updates a profile. Use roster transfers for assignments and loss of review rights.",
+    summary = "Updates names, email or role. Use roster transfers for assignments and loss of review rights.",
     responses =
       [
         ApiResponse(
@@ -106,7 +106,7 @@ class UserController(private val userService: UserService) {
         ),
         ApiResponse(
           responseCode = "400",
-          description = "Invalid profile data or assignment change",
+          description = "Invalid profile data or attempted assignment, balance or employment change",
           content = [Content(schema = Schema(implementation = ExceptionResponse::class))]
         ),
         ApiResponse(

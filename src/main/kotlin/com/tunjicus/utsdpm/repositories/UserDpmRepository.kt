@@ -70,8 +70,4 @@ interface UserDpmRepository :
   @Modifying
   @Query("UPDATE UserDpm d SET d.createdUser=:new WHERE d.createdUser=:old")
   fun changeCreatedUser(new: User, old: User)
-
-  @Modifying
-  @Query("UPDATE UserDpm d set d.ignored=true WHERE d.approved=false AND d.user=:user")
-  fun ignoreUnapproved(user: User)
 }

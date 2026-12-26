@@ -8,10 +8,8 @@ class UserDetailDto {
   var addressRevision: Long? = null
   var firstname: String? = null
   var lastname: String? = null
-  var points: Int? = null
   var revision: Long? = null
   var role: String? = null
-  var fullTime: Boolean? = null
 
   @JsonSetter("revision")
   fun readRevision(value: Any?) {
@@ -23,9 +21,9 @@ class UserDetailDto {
     }
   }
 
-  // Explicitly reject legacy assignment attempts, even alongside valid edits.
+  // Reserve these fields for their dedicated workflows, even when sent as null.
   @JsonAnySetter
   fun unknown(field: String, @Suppress("UNUSED_PARAMETER") value: Any?) {
-    require(field != "manager" && field != "managerId")
+    require(field != "manager" && field != "managerId" && field != "points" && field != "fullTime")
   }
 }

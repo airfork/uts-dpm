@@ -34,7 +34,7 @@ class DpmDetailDto(
         time = FormatHelpers.outboundDpmTime(userDpm.startTime, userDpm.endTime),
         createdAt = FormatHelpers.createdAt(userDpm.createdAt),
         notes = userDpm.notes,
-        status = MiscHelpers.generateDpmStatusMessage(userDpm.approved!!, userDpm.ignored!!),
+        status = MiscHelpers.generateDpmStatusMessage(userDpm.approved!!, userDpm.ignored!!, userDpm.disposition),
         ignored = userDpm.ignored!!
       )
     }

@@ -98,9 +98,11 @@ class EmailService(
           detail -> "A new DPM is available"
           else -> "A DPM was approved"
         },
-        explanation = if (!reversal && notice.agedOut)
-          "This entry predates your recent history. Your balance includes this change."
-        else "",
+        explanation = when {
+          reversal -> "This DPM no longer appears in My DPMs."
+          notice.agedOut -> "This entry predates your recent history. Your balance includes this change."
+          else -> ""
+        },
         typeName = notice.typeName,
         change = if (amount == 1 || amount == -1) "$signed point" else "$signed points",
         shiftDate = notice.date.format(dateFormat),
@@ -108,8 +110,8 @@ class EmailService(
         contact = contact,
         action = if (detail) "View this DPM" else "View my DPMs",
         url = if (detail) "$home?dpm=${notice.eventId}" else home)
-    val html = FreeMarkerTemplateUtils.processTemplateIntoString(
-        fmConfiguration.getTemplate("dpm-received.ftlh"), model)
+    val template = if (reversal) "dpm-reversed.ftlh" else "dpm-received.ftlh"
+    val html = FreeMarkerTemplateUtils.processTemplateIntoString(fmConfiguration.getTemplate(template), model)
     transport.send(recipient(notice.address), model.subject, html, model.plainText())
   }
 

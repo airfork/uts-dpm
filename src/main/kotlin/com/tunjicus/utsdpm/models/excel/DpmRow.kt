@@ -15,7 +15,7 @@ class DpmRow(userDpm: UserDpm) : ExcelRow {
   private val type = userDpm.typeName
   private val points = userDpm.points?.toString()
   private val notes = userDpm.notes
-  private val status = MiscHelpers.generateDpmStatusMessage(userDpm.approved!!, userDpm.ignored!!)
+  private val status = MiscHelpers.generateDpmStatusMessage(userDpm.approved!!, userDpm.ignored!!, userDpm.disposition)
   private val createdAt = FormatHelpers.createdAtExcel(userDpm.createdAt)
   private val createdBy = userDpm.recordedAuthor
 

@@ -41,7 +41,11 @@ data class RosterEvent(
     val suggestion: Int?,
     @get:JsonInclude(JsonInclude.Include.ALWAYS) val applied: Int?,
     val decisions: List<RosterDecision>,
+    val revision: Long?,
+    val closure: RosterClosure?,
 )
+
+data class RosterClosure(val actorId: Int, val occurredAt: String)
 
 data class RosterDecision(
     val actorId: Int,

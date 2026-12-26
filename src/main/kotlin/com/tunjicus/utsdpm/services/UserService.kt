@@ -103,16 +103,6 @@ class UserService(
     }
     dto.firstname?.let { user.firstname = it.trim() }
     dto.lastname?.let { user.lastname = it.trim() }
-    dto.points?.let { user.points = it }
-
-    // If user is becoming a fulltimer, set their point balance to 0, and ignore unapproved dpms
-    dto.fullTime?.let {
-      if (it && user.fullTime != true) {
-        user.points = 0
-        userDpmRepository.ignoreUnapproved(user)
-      }
-      user.fullTime = it
-    }
 
     // Assign last so no intervening query can flush a competing address change.
     if (email != null) user.username = email
@@ -167,10 +157,15 @@ class UserService(
     throw error
   }
 
-  // resets points of part-timers to 0
-  // ignores all approved DPMs of part-timers
-  @Transactional
+  @Transactional(isolation = Isolation.READ_COMMITTED)
   fun resetPointBalances() {
+    // Keep the same employment scope for both updates. Lock in approval order
+    // and recheck the actor after any wait for accounts or credentials.
+    userRepository.lockProfileWrites()
+    val actor = requireNotNull(authService.getCurrentUser().id)
+    entityManager.createNativeQuery("SELECT id FROM users WHERE id = :actor OR fulltime = false ORDER BY id FOR UPDATE")
+        .setParameter("actor", actor).resultList
+    freshAdmin()
     LOGGER.info("Resetting part-timer point balances")
     userRepository.resetPartTimerPoints()
     userDpmRepository.ignorePartTimerDpms()

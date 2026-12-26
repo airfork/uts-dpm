@@ -76,7 +76,7 @@
 </head>
 
 <body style="word-spacing:normal;background-color:#EFF4FA;">
-  <div style="display:none;font-size:1px;color:#ffffff;line-height:1px;max-height:0px;max-width:0px;opacity:0;overflow:hidden;">Sign in to UTS DPM to review your balance.</div>
+  <div style="display:none;font-size:1px;color:#ffffff;line-height:1px;max-height:0px;max-width:0px;opacity:0;overflow:hidden;">${preheader!"Sign in to UTS DPM to review your balance."}</div>
   <div aria-label="${subject}" aria-roledescription="email" style="background-color:#EFF4FA;" role="article" lang="en" dir="auto">
     <!--[if mso | IE]><table align="center" border="0" cellpadding="0" cellspacing="0" class="" role="presentation" style="width:560px;" width="560" bgcolor="#232D4B" ><tr><td style="line-height:0px;font-size:0px;mso-line-height-rule:exactly;"><![endif]-->
     <div style="background:#232D4B;background-color:#232D4B;margin:0px auto;max-width:560px;">

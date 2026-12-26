@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test
 import org.mockito.kotlin.any
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.verifyNoInteractions
 import org.mockito.kotlin.whenever
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
@@ -95,8 +96,6 @@ class UserControllerTest {
           lastname = "UpdatedLast"
           role = "DRIVER"
           revision = 6
-          fullTime = true
-          points = 20
         }
 
     mockMvc
@@ -107,6 +106,18 @@ class UserControllerTest {
         .andExpect(status().isOk)
 
     verify(userService).updateUser(any(), eq(1))
+  }
+
+  @Test
+  @WithMockUser(roles = ["ADMIN"])
+  fun `profile PATCH rejects balance and employment fields even if null or paired with name changes`() {
+    for (field in listOf(""""points":0""", """"points":null""", """"fullTime":false""", """"fullTime":null""")) {
+      for (body in listOf("{$field}", """{"firstname":"Edited",$field}""")) {
+        mockMvc.perform(patch("/api/users/1").contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isBadRequest)
+      }
+    }
+    verifyNoInteractions(userService)
   }
 
   @Test
