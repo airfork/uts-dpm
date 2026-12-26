@@ -7,7 +7,7 @@ Database scripts are in [db_scripts](/db_scripts) and database settings go in [s
 There are a few secrets that are placed in an applications.properties file in the [config](config) directory.
 There is an [application.properties.example](config/application.properties.example) file that holds the expected structure.
 
-Application is hosted on Heroku
+Application is hosted on Heroku. **Release on hold.** Read the [startup and recovery requirements](docs/rehearsal/README.md#release-preparation--startup-hold) before preparing a production build.
 
 When running locally, swagger docs can be accessed by visiting: http://localhost:8080/swagger-ui/index.html
 
@@ -36,12 +36,9 @@ Prerequisites:
 ```bash
 # Start with local profile (default)
 ./start.sh
-
-# Start with a specific profile
-./start.sh prod
 ```
 
-The start script reads `.env` and passes the values as JVM system properties to Spring Boot.
+The start script reads `.env` and passes the values as JVM system properties to Spring Boot. The production release switch is read only from the process environment. Keep it unset for local work.
 
 If the local database was partially initialized, reset it and let the init scripts run again:
 

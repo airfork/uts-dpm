@@ -75,3 +75,43 @@ The application drill is a separate, smaller upgrade. CutoverDrillTest starts Sp
 LegacyClientTest starts a normal paired instance with no hold. It checks fresh authorized reads around incompatible old requests, all public table and sequence state, and zero sink delivery. Missing endpoints can dispatch to a 401 even with a current session. The separate checks for retired profile, AutoGen and file reads require 410. The profile and AutoGen response directs the caller to refresh. An already open old browser can hide that guidance.
 
 The filter and scheduler are confined to test sources. They do not establish an operator-controlled pause on Heroku or a drain of real in-flight requests. Do not use these tests as permission to open production writes.
+
+## Release preparation · startup hold
+
+The earlier drill above uses a **test-only drain**. This candidate separately enforces **closed startup**. In a valid production configuration, only the sole active profile `prod` and the exact process environment entry `APP_RELEASE_STATE=OPEN` together admit requests and register the scheduler. The switch is read at startup. It cannot be opened by a request, a Spring property, a JVM property or an entry that start.sh converts into a JVM property. An absent or unrecognized value keeps production closed. Mixed profiles are unsupported. Always verify the actual profile, provider, recipient and transport configuration separately.
+
+While held, every request reaching the servlet filter receives HTTP 503 with no-store, including login and reads. Scheduled workers and cache maintenance are absent. A bad configuration or an old schema may prevent startup entirely. An upstream maintenance page or a failed process is insufficient evidence. Require a healthy application process, a direct isolated 503 probe and unchanged queues. Verify authorized reads and stale responses separately on an isolated copy with synthetic providers.
+
+Local development requires the sole local profile, no release setting, the loopback server address and a simple loopback PostgreSQL URL. Avoid tunnels and forwarded databases. The paired test launcher uses its own sink and isolated profile. Neither is an operational mode.
+
+**External controls are still essential.** Block traffic first. Account for pending responses, legacy async email, scheduled cleanup, other writers and one-off processes. Prove drain and zero overlapping processes before the recovery snapshot or migration. A restart cannot retroactively quiesce another process. [Heroku maintenance mode](https://devcenter.heroku.com/articles/maintenance-mode) controls routing. [Preboot](https://devcenter.heroku.com/articles/preboot) can overlap releases. Keep that overlap out of the cutover. Once an open process starts, expect worker transactions and external effects immediately, even with HTTP admission blocked upstream. From that point preserve current state, pause and reconcile forward. Never replay ambiguous mail or replace accepted work with a prior backup.
+
+## Additional isolated checks
+
+See [preflight instructions](preflight.md) for the independently testable legacy read checks. Use the backend root, Java 21, Python 3, Docker and cached postgres:17. The commands below have no production target. The held JAR check uses a private temporary working directory, an explicit synthetic environment, a loopback database on a random port, and an application port assigned by the OS. It never requests delivery.
+
+```sh
+python3 -B docs/rehearsal/preflight-test.py
+python3 -B -u docs/rehearsal/observed.py
+shasum -a 256 -c docs/rehearsal/schema.sha256
+./mvnw -Dkotlin.compiler.daemon=false clean verify
+python3 -B docs/rehearsal/held-jar.py
+```
+
+- [observed.py](observed.py) uses an offline synthetic variant with 20,004 active-table events and 5,000 archive rows, including historical IDs without current owners. It adds an independent archive sequence, renames the current type sequence and removes the event-to-type foreign key. An unacknowledged migration must fail. The rehearsal checks rollback, commit and restoration into another empty database. It compares every original row in all ten tables, the nine legacy sequence states, reviewer scope, exact marker timestamps and IDs, and Eastern reservations without invented details. It checks the upgraded snapshots and empty work tables.
+- The installer preserves this variant's missing type key. In the restored copy, an injected orphan must cause SQLSTATE 23503 on validation. The test rolls that change back, checks the baseline and validates the original relationship on clean records before upgrade. No installer or pinned SQL changed. Treat any real correction as a separate reviewed database action requiring a current snapshot, drained traffic, bounded locks and explicit approval. Preserve historical archives separately. Do not join them into current balances or remap their departed identities.
+- [ReleaseStartupTest](../../src/test/kotlin/com/tunjicus/utsdpm/paired/ReleaseStartupTest.kt) uses fresh application contexts with an injected environment and test transports. Held starts preserve an eligible queued message through shutdown. Opening registers the tasks and delivers once to the fake sink. [held-jar.py](held-jar.py) separately tests the packaged production profile against the upgraded synthetic variant with no release switch.
+
+### Optional local workbook measurement
+
+The [isolated measurement](ExportLoadTest.kt) adds synthetic DPMs to the paired PG16 fixture. Use a **disposable checkout** of this candidate with a clean environment, the same prerequisites as the paired launcher and no running paired server. Run these commands in that copy only. The extra test is outside the ordinary build.
+
+```sh
+cp -n docs/rehearsal/ExportLoadTest.kt src/test/kotlin/com/tunjicus/utsdpm/controllers/
+TMP_LOAD=$(mktemp -d)
+./mvnw -Dkotlin.compiler.daemon=false -Djava.io.tmpdir="$TMP_LOAD" -Dtest=ExportLoadTest test
+```
+
+Both workbooks opened as ZIP archives with the expected worksheet row count. The first measured 4,015 rows, 331,400 bytes, 148 ms preview and a 605 ms download window. The second measured 20,015 rows, 1,532,338 bytes, 114 ms preview and a 461 ms window after warm-up. Respectively, 27 and 20 concurrent database updates to an unchanged balance took at most 3 ms and 1 ms. Sampled JVM heap use was 228,336,968 and 224,561,656 bytes. Sampled POI temporary file sizes reached 331,271 and 1,532,172 bytes and returned to zero.
+
+These numbers are two local observations. They include the test runtime and sampling loop. They exclude native memory and do not bound peaks. The client read promptly. The updates may miss the short interval of the final lock. They do not represent user workflow latency. Repeat on target-sized hardware with realistic data and slow or interrupted clients before accepting the limit.

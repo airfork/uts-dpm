@@ -81,6 +81,15 @@ internal class CutoverControls {
   }
 }
 
+// Include sequences and every table. Ignore only pg_dump's randomized psql guards.
+internal fun PostgreSQLContainer<*>.dataSnapshot(): ByteArray {
+  val dump = execInContainer("pg_dump", "--data-only", "-U", username, databaseName)
+  check(dump.exitCode == 0) { dump.stderr }
+  val stable = dump.stdout.lines().filterNot { it.startsWith("\\restrict ") || it.startsWith("\\unrestrict ") }
+  check(stable.any { it.startsWith("COPY public.user_dpms ") })
+  return MessageDigest.getInstance("SHA-256").digest(stable.joinToString("\n").encodeToByteArray())
+}
+
 class CutoverDrillTest {
   private val mapper = ObjectMapper()
   private val client = HttpClient.newBuilder().proxy(LoopbackOnly).build()
@@ -104,16 +113,7 @@ class CutoverDrillTest {
         "-v", "acknowledge_legacy_days=on", "-f", "$root/migrations/upgrade.sql",
         "-c", "CREATE TABLE paired_fixture(version integer PRIMARY KEY); INSERT INTO paired_fixture VALUES(8);")
     check(seeded.exitCode == 0) { seeded.stderr }
-    upgraded = snapshot()
-  }
-
-  // Include sequences and every table. Ignore only pg_dump's randomized psql guards.
-  private fun snapshot(): ByteArray {
-    val dump = pg.execInContainer("pg_dump", "--data-only", "-U", pg.username, pg.databaseName)
-    check(dump.exitCode == 0) { dump.stderr }
-    val stable = dump.stdout.lines().filterNot { it.startsWith("\\restrict ") || it.startsWith("\\unrestrict ") }
-    check(stable.any { it.startsWith("COPY public.user_dpms ") })
-    return MessageDigest.getInstance("SHA-256").digest(stable.joinToString("\n").encodeToByteArray())
+    upgraded = pg.dataSnapshot()
   }
 
   private fun PairedServer.request(path: String, body: String? = null, code: Int = 200): JsonNode {
@@ -175,10 +175,10 @@ class CutoverDrillTest {
       val send = """{"confirmation":"SEND"}"""
       server.request("$balance/register", correction, 503)
       server.request("$job/register", input, 503)
-      assertThat(snapshot()).isEqualTo(upgraded)
+      assertThat(pg.dataSnapshot()).isEqualTo(upgraded)
       // Explicit drain runs workers directly. Verify even that finds no legacy mail to send.
       server.drain()
-      assertThat(snapshot()).isEqualTo(upgraded)
+      assertThat(pg.dataSnapshot()).isEqualTo(upgraded)
       assertThat(server.mail).isEmpty()
 
       controls.allow(writes = true, workers = false)
@@ -209,7 +209,7 @@ class CutoverDrillTest {
       assertThat(message["attempt"].asInt()).isEqualTo(1)
       assertThat(message["status"].asText()).isEqualTo("UNCONFIRMED")
       assertThat(server.mail.single().to).isEqualTo("alex-a@example.invalid")
-      val accepted = snapshot()
+      val accepted = pg.dataSnapshot()
       server.restart()
       val restarted = server.gate()
       server.request("$job/execute", send, 503)
@@ -217,7 +217,7 @@ class CutoverDrillTest {
       assertThat(server.request(balance)).isEqualTo(receipt)
       assertThat(server.request(job)).isEqualTo(applied)
       assertThat(server.mail).hasSize(1)
-      assertThat(snapshot()).isEqualTo(accepted)
+      assertThat(pg.dataSnapshot()).isEqualTo(accepted)
 
       // Once reopened, replay handling and refusal to retry uncertainty are native.
       restarted.allow(writes = true, workers = true)
@@ -225,7 +225,7 @@ class CutoverDrillTest {
       assertThat(server.request("$job/execute", send)).isEqualTo(applied)
       server.request("$job/retry", """{"reference":${message["reference"]},"attempt":1}""", 409)
       server.drain()
-      assertThat(snapshot()).isEqualTo(accepted)
+      assertThat(pg.dataSnapshot()).isEqualTo(accepted)
       assertThat(server.mail).hasSize(1)
     }
   }
