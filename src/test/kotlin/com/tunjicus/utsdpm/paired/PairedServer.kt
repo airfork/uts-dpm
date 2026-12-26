@@ -71,11 +71,43 @@ internal class PairedConfig {
   }
 
   @Bean @Primary
-  fun pairedShifts() = object : ShiftProvider {
-    override fun getAssignedShifts() = (1..20).map { n ->
-      Shift("Y", "Ray", "Test", "12/25/2026", "12/25/2026", "8:00am", "11:00am",
-          "[EB$n] {Paired shift $n}", "14", "[EB$n]")
+  fun pairedShifts(feed: SyntheticFeed) = object : ShiftProvider {
+    override fun getAssignedShifts() = feed.shifts()
+  }
+}
+
+// Only the local paired socket can change this feed. No request to the
+// application can activate a fixture or select a different provider.
+internal class SyntheticFeed {
+  @Volatile var mode = "feed-default"
+
+  fun shifts(): List<Shift> {
+    val scenario = mode
+    if (scenario == "feed-empty") return emptyList()
+    if (scenario == "feed-offline") throw java.io.IOException("Synthetic outage")
+    val count = if (scenario == "feed-large") 120 else 20
+    val rows = (1..count).map { n ->
+      val overnight = n == count
+      val changed = scenario == "feed-change"
+      val alex = n == 2 && (changed || count == 120)
+      val description = when {
+        n == 1 && scenario == "feed-malformed" -> "OFF {Check bracket"
+        n == 2 -> "OFF - spacer only"
+        else -> "[EB$n] {Paired shift $n}"
+      }
+      Shift("Y", if (alex) "Alex" else "Ray", if (alex) "Kim" else "Test",
+          "12/25/2026", if (overnight) "12/26/2026" else "12/25/2026",
+          if (overnight) "11:00pm" else if (changed && n == 1) "6:30am" else "6:00am",
+          if (overnight) "1:00am" else "11:00am", description,
+          if (count == 120 && n == 3) "9" else "14", "[EB$n]",
+          shiftId = if (scenario == "feed-duplicate" && n == 2) "s1" else "s$n",
+          employeeId = if (alex) "alex" else "ray")
     }
+    val first = rows.first()
+    return rows + listOf(
+        first.copy(shiftId = "unpublished", published = "N", block = "Other"),
+        first.copy(shiftId = "non-block", block = "Office"),
+        first.copy(shiftId = "unmapped", colorId = "unmapped"))
   }
 }
 
@@ -83,6 +115,12 @@ internal class PairedServer(private val port: Int = 8080) : AutoCloseable {
   private class Pg : PostgreSQLContainer<Pg>("postgres:16-alpine")
   private val pg = Pg().withDatabaseName("paired").withUsername("paired").withPassword(UUID.randomUUID().toString())
   val mail = Sink()
+  val feed = SyntheticFeed()
+
+  fun legacyDay() {
+    context.getBean(JdbcTemplate::class.java).update(
+        "INSERT INTO auto_submissions(submitted) VALUES ('2026-12-25 11:30-05')")
+  }
   private val time = PairedTime()
 
   fun advanceHour() {
@@ -113,6 +151,7 @@ internal class PairedServer(private val port: Int = 8080) : AutoCloseable {
         "-f", "/docker-entrypoint-initdb.d/init.sql", "-f", "/tmp/paired.sql")
     check(result.exitCode == 0) { result.stderr }
     mail.clear()
+    feed.mode = "feed-default"
     time.elapsed.set(0)
   }
 
@@ -138,6 +177,7 @@ internal class PairedServer(private val port: Int = 8080) : AutoCloseable {
       require(env.getProperty("app.autogen-mock-enabled") == "true")
       if (reset) seed()
       ctx.beanFactory.registerSingleton("pairedSink", mail)
+      ctx.beanFactory.registerSingleton("pairedFeed", feed)
       ctx.beanFactory.registerSingleton("pairedTime", time)
     })
     context = app.run()
@@ -146,8 +186,8 @@ internal class PairedServer(private val port: Int = 8080) : AutoCloseable {
 
   fun ready() {
     val jdbc = context.getBean(JdbcTemplate::class.java)
-    check(jdbc.queryForObject("SELECT version FROM redesign_schema", Int::class.java) == 6)
-    check(jdbc.queryForObject("SELECT version FROM paired_fixture", Int::class.java) == 6)
+    check(jdbc.queryForObject("SELECT version FROM redesign_schema", Int::class.java) == 7)
+    check(jdbc.queryForObject("SELECT version FROM paired_fixture", Int::class.java) == 7)
   }
 
   // All @Async calls share the single worker. A queued barrier waits for previously submitted mail.

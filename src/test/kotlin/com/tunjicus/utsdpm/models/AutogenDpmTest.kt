@@ -24,9 +24,17 @@ class AutogenDpmTest {
   }
 
   @Test
-  fun `should extract notes from incomplete braces`() {
-    val (_, notes) = AutogenDpm.parseDescription("LOCATION {Incomplete notes without closing")
-    assertThat(notes).isEqualTo("Incomplete notes without closing")
+  fun `never publish malformed or ambiguous notes`() {
+    for (raw in listOf("OFF {Incomplete", "OFF }", "OFF {{nested}}", "OFF {one} {two}", "OFF }{")) {
+      assertThat(AutogenDpm.parseDescription(raw).second).describedAs(raw).isEmpty()
+    }
+  }
+
+  @Test
+  fun `preserve only explicit note content including whitespace`() {
+    assertThat(AutogenDpm.parseDescription("OFF - - {  note\n with trailing space } - ignored"))
+        .isEqualTo("OFF" to "  note\n with trailing space ")
+    assertThat(AutogenDpm.parseDescription("OFF - --")).isEqualTo("OFF" to "")
   }
 
   @Test

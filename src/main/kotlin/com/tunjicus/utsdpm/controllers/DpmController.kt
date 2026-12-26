@@ -2,7 +2,6 @@ package com.tunjicus.utsdpm.controllers
 
 import com.tunjicus.utsdpm.dtos.*
 import com.tunjicus.utsdpm.exceptions.ExceptionResponse
-import com.tunjicus.utsdpm.exceptions.ExceptionResponses
 import com.tunjicus.utsdpm.exceptions.SecurityExceptionResponse
 import com.tunjicus.utsdpm.services.DpmService
 import com.tunjicus.utsdpm.services.UserDpmService
@@ -13,7 +12,6 @@ import io.swagger.v3.oas.annotations.media.Content
 import io.swagger.v3.oas.annotations.media.Schema
 import io.swagger.v3.oas.annotations.responses.ApiResponse
 import io.swagger.v3.oas.annotations.tags.Tag
-import jakarta.validation.Valid
 import org.springframework.data.domain.Page
 import org.springframework.http.MediaType
 import org.springframework.security.access.prepost.PreAuthorize
@@ -153,31 +151,6 @@ class DpmController(
   @PreAuthorize("hasAnyRole('ADMIN', 'ANALYST', 'MANAGER', 'SUPERVISOR')")
   @GetMapping("/list")
   fun listDpms(): List<GetDpmGroupDto> = dpmService.getDpmGroupList()
-
-  @Operation(
-      summary = "Updates the list of dpms for the app",
-      responses =
-          [
-              ApiResponse(responseCode = "200", description = "Request completed successfully"),
-              ApiResponse(
-                  responseCode = "401",
-                  description = "Unauthorized, need to login",
-                  content =
-                      [
-                          Content(
-                              schema = Schema(implementation = SecurityExceptionResponse::class))]),
-              ApiResponse(
-                  responseCode = "403",
-                  description = "User does not have the correct permissions to perform this action",
-                  content =
-                      [
-                          Content(
-                              schema = Schema(implementation = SecurityExceptionResponse::class))]),
-          ])
-  @PreAuthorize("hasRole('ADMIN')")
-  @PutMapping("/list")
-  fun updateDpmGroups(@RequestBody @Valid updateGroups: List<PutDpmGroupDto>) =
-      dpmService.updateDpms(updateGroups)
 
   @Operation(
       summary = "Gets the list of active colors",

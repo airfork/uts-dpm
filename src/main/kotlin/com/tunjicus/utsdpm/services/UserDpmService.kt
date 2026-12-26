@@ -1,17 +1,13 @@
 package com.tunjicus.utsdpm.services
 
 import com.tunjicus.utsdpm.dtos.*
-import com.tunjicus.utsdpm.entities.User
 import com.tunjicus.utsdpm.enums.RoleName
-import com.tunjicus.utsdpm.exceptions.NameNotFoundException
 import com.tunjicus.utsdpm.exceptions.UserNotAuthorizedException
 import com.tunjicus.utsdpm.exceptions.UserNotFoundException
-import com.tunjicus.utsdpm.models.AutogenDpm
 import java.time.Clock
 import java.time.ZonedDateTime
 import com.tunjicus.utsdpm.repositories.UserDpmRepository
 import com.tunjicus.utsdpm.repositories.UserRepository
-import jakarta.transaction.Transactional
 import org.springframework.data.domain.Page
 import org.springframework.data.domain.PageRequest
 import org.springframework.stereotype.Service
@@ -23,20 +19,6 @@ class UserDpmService(
     private val clock: Clock,
     private val authService: AuthService,
 ) {
-  @Transactional
-  fun newDpm(autogenDpm: AutogenDpm, createdBy: User) {
-    val driver =
-        userRepository.findByFullName(autogenDpm.name)
-            ?: throw NameNotFoundException(autogenDpm.name)
-    val now = now()
-    val dpm = autogenDpm.toDpm(now.toLocalDate())
-    dpm.recordOrigin("AUTOGEN", createdBy, now)
-
-    dpm.user = driver
-    dpm.createdUser = createdBy
-    userDpmRepository.save(dpm)
-  }
-
   private fun now(): ZonedDateTime = clock.instant().atZone(TimeService.ZONE_ID)
 
   fun getCurrentDpms(): Collection<HomeDpmDto> {

@@ -37,6 +37,9 @@ fun main(args: Array<String>) {
         socket.accept().use request@{ client ->
           val command = Channels.newReader(client, Charsets.UTF_8).buffered().readLine()
           when (command) {
+            "legacy-day" -> server.legacyDay()
+            "feed-default", "feed-empty", "feed-large", "feed-change",
+            "feed-malformed", "feed-offline", "feed-duplicate" -> server.feed.mode = command
             "ready" -> server.ready()
             "restart" -> server.restart()
             "mixed-mail" -> server.mail.simulateMixedResults()
@@ -49,7 +52,7 @@ fun main(args: Array<String>) {
           val reply = when (command) {
             "mail" -> ObjectMapper().writeValueAsString(server.mail)
             "facts" -> ObjectMapper().writeValueAsString(server.facts())
-            else -> """{"schema":6,"fixture":6,"mail":${server.mail.size}}"""
+            else -> """{"schema":7,"fixture":7,"mail":${server.mail.size}}"""
           }
           Channels.newWriter(client, Charsets.UTF_8).apply { write(reply); flush() }
           if (command == "stop") return

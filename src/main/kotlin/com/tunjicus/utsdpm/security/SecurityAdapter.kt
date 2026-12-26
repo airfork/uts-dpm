@@ -63,6 +63,12 @@ class SecurityAdapter(private val userDetailsService: UserDetailsService) {
               .permitAll()
               .requestMatchers(HttpMethod.OPTIONS, "/**")
               .permitAll()
+              // Resolve role access before parsing a reviewed request, including
+              // controller methods inherited from the shared command handler.
+              .requestMatchers("/api/dpms/catalog/**")
+              .hasRole("ADMIN")
+              .requestMatchers("/api/autogen/**")
+              .hasAnyRole("ADMIN", "ANALYST", "MANAGER", "SUPERVISOR")
               .requestMatchers("/api/**")
               .authenticated()
         }

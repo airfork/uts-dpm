@@ -54,7 +54,7 @@ class PairedServerTest {
           "SELECT points FROM user_dpms WHERE user_id=10 AND approved AND ignored", Int::class.java))
           .isEqualTo(120)
       assertThat(server.context.getBean(Clock::class.java).instant()).isEqualTo(Instant.parse("2026-12-25T17:00:00Z"))
-      assertThat(server.context.getBean(ShiftProvider::class.java).getAssignedShifts()).hasSize(20)
+      assertThat(server.context.getBean(ShiftProvider::class.java).getAssignedShifts()).hasSize(23)
       fun endpoint(route: String): URI {
         val port = server.context.environment.getRequiredProperty("local.server.port")
         return URI("http://127.0.0.1:$port/api/$route")
@@ -70,7 +70,7 @@ class PairedServerTest {
       fun read(route: String) = client.send(
           HttpRequest.newBuilder(endpoint(route)).header("Authorization", "Bearer $token").build(),
           HttpResponse.BodyHandlers.ofString())
-      assertThat(mapper.readTree(read("autogen").body())["dpms"].size()).isEqualTo(20)
+      assertThat(mapper.readTree(read("autogen").body())["rows"].size()).isEqualTo(20)
 
       jdbc().update("UPDATE users SET points=7 WHERE username='driver@example.invalid'")
       server.context.getBean(EmailService::class.java)
@@ -87,7 +87,7 @@ class PairedServerTest {
       assertThat(balance()).isEqualTo(4)
       assertThat(server.mail).isEmpty()
       assertThat(read("auth/session").statusCode()).isEqualTo(401)
-      jdbc().update("UPDATE paired_fixture SET version=7")
+      jdbc().update("UPDATE paired_fixture SET version=8")
       assertThrows<IllegalStateException> { server.ready() }
     }
   }
