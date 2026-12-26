@@ -107,6 +107,10 @@ amount stays blank. DPMs include all statuses and cannot be summed as balances.
   time between chunks and Tomcat uses a server-wide ten-second connection timeout.
   Rehearse slow clients and peak memory on the target instance before rollout.
 
+## Password recovery limits
+
+Public password recovery accepts, per rolling hour, 3 requests for each email address, 20 for each client address and 1,000 in total. An IPv6 /64 counts as one client. Requests over a limit still return 202. Admin resends have a separate allowance of 100. The client address comes from the last `X-Forwarded-For` entry, which Heroku's router adds. If another proxy is placed in front of the API, update `server.forward-headers-strategy` and the trusted proxies, or everyone behind it will share its limits.
+
 ## Mail support contact
 
 Set `app.email.support` to a staffed address before opening production. It is empty by default.

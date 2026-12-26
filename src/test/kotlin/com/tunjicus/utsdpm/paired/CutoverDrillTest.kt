@@ -111,7 +111,7 @@ class CutoverDrillTest {
         "-f", "$root/init.sql", "-f", "/tmp/records.sql",
         "-c", "UPDATE users SET password='$hash' WHERE id=1; UPDATE users SET username='alex-a@example.invalid' WHERE id=2;",
         "-v", "acknowledge_legacy_days=on", "-f", "$root/migrations/upgrade.sql",
-        "-c", "CREATE TABLE paired_fixture(version integer PRIMARY KEY); INSERT INTO paired_fixture VALUES(8);")
+        "-c", "CREATE TABLE paired_fixture(version integer PRIMARY KEY); INSERT INTO paired_fixture VALUES(9);")
     check(seeded.exitCode == 0) { seeded.stderr }
     upgraded = pg.dataSnapshot()
   }

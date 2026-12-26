@@ -1,5 +1,7 @@
 package com.tunjicus.utsdpm.services
 
+import java.net.Inet6Address
+import java.net.InetAddress
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.sql.Timestamp
@@ -42,7 +44,7 @@ class AccessService(
   private fun usableAddress(address: String) =
       address.length in 1..255 && '\u0000' !in address && Charsets.UTF_8.newEncoder().canEncode(address)
 
-  fun request(email: String) {
+  fun request(email: String, client: String) {
     // Pace every outcome outside the transaction. Delivery is always asynchronous.
     val start = System.nanoTime()
     val address = email.trim(' ')
@@ -51,7 +53,7 @@ class AccessService(
         // Match resend's lock order. Account removal locks users before it
         // cascades to the access links that reserve may purge.
         val account = target(address)
-        if (reserve(address, admin = false)) account?.let(::enqueue)
+        if (reserve(address, clientDigest(client))) account?.let(::enqueue)
       }
     }
     TimeUnit.NANOSECONDS.sleep(TimeUnit.MILLISECONDS.toNanos(75) - (System.nanoTime() - start))
@@ -68,7 +70,7 @@ class AccessService(
     when {
       account == null || account.id != id || account.email != email || account.kind != kind ->
           ResendResult.STALE
-      !reserve(email, admin = true) -> ResendResult.LIMITED
+      !reserve(email, client = null) -> ResendResult.LIMITED
       else -> {
         enqueue(account)
         ResendResult.QUEUED
@@ -85,18 +87,28 @@ class AccessService(
     enqueue(account)
   }
 
-  private fun reserve(address: String, admin: Boolean): Boolean {
+  // One IPv6 subscriber usually controls a whole /64, so count it as one client.
+  private fun clientDigest(client: String): ByteArray {
+    // A literal containing a colon is parsed without a name lookup.
+    val network = if (':' in client) InetAddress.getByName(client) as? Inet6Address else null
+    return digest(network?.address?.take(8)?.joinToString(":") ?: client)
+  }
+
+  // Admin resends have no client and keep a separate, smaller allowance.
+  private fun reserve(address: String, client: ByteArray?): Boolean {
+    val admin = client == null
     // Serialize the sliding window across app instances. Charge unknown,
     // ambiguous and disabled addresses equally, even without a target.
     db.queryForList("select pg_advisory_xact_lock(11705, 1)")
     val now = clock.instant()
     db.update("delete from access_requests where requested_at <= ?", Timestamp.from(now.minus(Duration.ofHours(1))))
     val inserted = db.update("""
-        insert into access_requests (admin,address_digest,requested_at)
-        select ?, address, ? from (select sha256(convert_to(lower(trim(?)), 'UTF8')) as address) x
-        where (select count(*) from access_requests where admin=?) < 100
+        insert into access_requests (admin,address_digest,client_digest,requested_at)
+        select ?, address, client, ? from (select sha256(convert_to(lower(trim(?)), 'UTF8')) as address, ?::bytea as client) x
+        where (select count(*) from access_requests where admin=?) < ?
           and (select count(*) from access_requests where admin=? and address_digest=address) < 3
-    """, admin, Timestamp.from(now), address, admin, admin)
+          and (select count(*) from access_requests where client_digest=client) < 20
+    """, admin, Timestamp.from(now), address, client, admin, if (admin) 100 else 1000, admin)
     if (inserted == 1) purgeExpired()
     return inserted == 1
   }

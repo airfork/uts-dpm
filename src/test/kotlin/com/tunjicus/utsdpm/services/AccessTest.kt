@@ -39,13 +39,23 @@ class AccessTest {
       db, transactions, Clock.offset(context.getBean(Clock::class.java), by),
       context.getBean(PasswordEncoder::class.java), context.getBean(EmailService::class.java))
 
-  private fun PairedServer.post(path: String, body: String, bearer: String = "invalid"): HttpResponse<String> {
+  private fun PairedServer.post(
+      path: String, body: String, bearer: String = "invalid", forwarded: String? = null,
+  ): HttpResponse<String> {
     val port = context.environment.getRequiredProperty("local.server.port")
     val request = HttpRequest.newBuilder(URI("http://127.0.0.1:$port/api/$path"))
         .header("Content-Type", "application/json").header("Authorization", "Bearer $bearer")
-        .POST(HttpRequest.BodyPublishers.ofString(body)).build()
-    return client.send(request, HttpResponse.BodyHandlers.ofString())
+        .POST(HttpRequest.BodyPublishers.ofString(body))
+    forwarded?.let { request.header("X-Forwarded-For", it) }
+    return client.send(request.build(), HttpResponse.BodyHandlers.ofString())
   }
+
+  private fun PairedServer.requestFrom(forwarded: String, email: String) =
+      assertThat(post("auth/access/request", """{"email":"$email"}""", forwarded = forwarded).statusCode())
+          .isEqualTo(202)
+
+  private fun PairedServer.charged() =
+      requireNotNull(db.queryForObject("select count(*) from access_requests", Int::class.java))
 
   private fun PairedServer.login(email: String, password: String = "testAccount"): String {
     val result = post("auth/login", """{"username":"$email","password":"$password"}""")
@@ -152,13 +162,13 @@ class AccessTest {
           request(driver)
           assertThat(db.queryForObject("select count(*) from access_links", Int::class.java)).isZero()
           resolve()
-          access.request(driver)
+          access.request(driver, "203.0.113.1")
           collision()
           drain()
           assertThat(status()).isEqualTo("SUPPRESSED")
           assertThat(mail).isEmpty()
           resolve()
-          access.request(driver)
+          access.request(driver, "203.0.113.1")
           drain()
           val reset = latestToken
           collision()
@@ -169,13 +179,13 @@ class AccessTest {
           db.update("update users set username=? where id=8", driver)
           assertThat(visit(reset).statusCode()).isEqualTo(410)
 
-          access.request(forced)
+          access.request(forced, "203.0.113.1")
           db.update("update users set enabled=false where id=11")
           db.update("update users set enabled=true where id=11")
           drain()
           assertThat(status()).isEqualTo("SUPPRESSED")
           assertThat(mail).hasSize(1)
-          access.request(forced)
+          access.request(forced, "203.0.113.1")
           drain()
           val setup = latestToken
           assertThat(visit(setup).body()).isEqualTo("""{"kind":"SETUP"}""")
@@ -191,7 +201,7 @@ class AccessTest {
           assertThat(client.send(change, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(200)
           assertThat(visit(setup).statusCode()).isEqualTo(410)
 
-          access.request("manager@example.invalid")
+          access.request("manager@example.invalid", "203.0.113.1")
           var uncertain = ""
           val failure = assertThrows<UndeclaredThrowableException> {
             access.dispatchNext { _, _, token ->
@@ -225,11 +235,11 @@ class AccessTest {
       with(server) {
         // Keep the scheduled worker on the fixture clock from delivering the seed link.
         synchronized(access) {
-          access.request("alex-a@example.invalid")
+          access.request("alex-a@example.invalid", "203.0.113.1")
           val later = later(Duration.ofHours(1))
           val waiting = TransactionTemplate(transactions).execute {
             db.queryForList("select id from users order by id for update")
-            val request = CompletableFuture.runAsync { later.request(driver) }
+            val request = CompletableFuture.runAsync { later.request(driver, "203.0.113.1") }
             await().pollInSameThread().atMost(10, TimeUnit.SECONDS).until {
               request.isDone || db.queryForObject("""
                   select exists(select from pg_locks where locktype='transactionid' and not granted
@@ -289,26 +299,70 @@ class AccessTest {
         val admin = login("test@account.com")
         drain()
         assertThat(mail).hasSize(3)
+        // Fill most of the shared backstop directly, then race distinct clients across its edge.
+        db.update("""
+            insert into access_requests (admin,address_digest,requested_at)
+            select false, sha256(n::text::bytea), (select max(requested_at) from access_requests)
+            from generate_series(1,990) n
+        """)
         Executors.newFixedThreadPool(8).use { pool ->
-          val jobs = (1..105).map { n -> pool.submit { access.request("other$n@example.invalid") } }
+          val jobs = (1..20).map { n -> pool.submit { requestFrom("198.51.100.$n", "other$n@example.invalid") } }
           jobs.forEach { it.get(10, TimeUnit.SECONDS) }
         }
-        request(forced)
+        requestFrom("198.51.100.99", forced)
         drain()
         assertThat(mail).hasSize(3)
-        assertThat(db.queryForObject("select count(*) from access_requests", Int::class.java)).isEqualTo(100)
+        assertThat(charged()).isEqualTo(1000)
         fun resend() = post("users/8/access", """{"email":"$driver","kind":"RESET"}""", admin)
         repeat(3) { assertThat(resend().statusCode()).isEqualTo(202) }
         assertThat(resend().statusCode()).isEqualTo(429)
         drain()
         assertThat(mail).hasSize(6)
         synchronized(access) {
-          later(Duration.ofHours(1)).request(forced)
+          later(Duration.ofHours(1)).request(forced, "203.0.113.1")
           assertThat(db.queryForObject("select count(*) from access_requests", Int::class.java)).isEqualTo(1)
           assertThat(db.queryForObject("select count(*) from access_links", Int::class.java)).isEqualTo(1)
           later(Duration.ofDays(8)).drain()
           assertThat(mail).hasSize(6)
         }
+      }
+    }
+  }
+
+  @Test
+  fun oneClientCannotSpendAnotherClientsRequestsOrEscapeByForgingItsAddress() {
+    PairedServer(port = 0).use { server ->
+      server.start()
+      with(server) {
+        // The router appends the real peer. Everything before it is supplied by the caller.
+        Executors.newFixedThreadPool(8).use { pool ->
+          val jobs = (1..25).map { n ->
+            pool.submit { requestFrom("192.0.2.$n, 203.0.113.7", "other$n@example.invalid") }
+          }
+          jobs.forEach { it.get(10, TimeUnit.SECONDS) }
+        }
+        assertThat(charged()).isEqualTo(20)
+        requestFrom("203.0.113.7", forced)
+        drain()
+        assertThat(mail).isEmpty()
+        assertThat(charged()).isEqualTo(20)
+
+        requestFrom("203.0.113.8", driver)
+        drain()
+        assertThat(mail.single().to).isEqualTo(driver)
+      }
+    }
+  }
+
+  @Test
+  fun oneIpv6NetworkCountsAsOneClient() {
+    PairedServer(port = 0).use { server ->
+      server.start()
+      with(server) {
+        repeat(21) { n -> requestFrom("2001:db8:1:2::${n + 1}", "other$n@example.invalid") }
+        assertThat(charged()).isEqualTo(20)
+        requestFrom("2001:db8:1:3::1", driver)
+        assertThat(charged()).isEqualTo(21)
       }
     }
   }

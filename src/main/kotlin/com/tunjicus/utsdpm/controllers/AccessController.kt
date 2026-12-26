@@ -8,6 +8,7 @@ import com.tunjicus.utsdpm.dtos.AccessSave
 import com.tunjicus.utsdpm.services.AccessService
 import com.tunjicus.utsdpm.services.ResendResult
 import com.tunjicus.utsdpm.services.SaveResult
+import jakarta.servlet.http.HttpServletRequest
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.http.converter.HttpMessageNotReadableException
@@ -19,7 +20,10 @@ import org.springframework.web.bind.annotation.*
 class AccessController(private val access: AccessService) {
   @PostMapping("/auth/access/request")
   @ResponseStatus(HttpStatus.ACCEPTED)
-  fun request(@RequestBody body: AccessRequest) = access.request(body.email)
+  fun request(@RequestBody body: AccessRequest, http: HttpServletRequest) =
+      // Tomcat resolves this from the entry Heroku's router appends. Never read
+      // X-Forwarded-For here: only entries supplied by the caller remain in it.
+      access.request(body.email, http.remoteAddr)
 
   @PostMapping("/auth/access/check")
   fun check(@RequestBody body: AccessCheck): ResponseEntity<AccessPurpose> =

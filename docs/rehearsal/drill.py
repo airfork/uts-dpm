@@ -189,7 +189,7 @@ def check_initial_state(pg, db, accounts):
 def check_upgraded(pg, legacy, clean, phase):
     db = "legacy"
     _, facts, sequences, scope = legacy
-    equal("schema 8", pg.schema(db), clean)
+    equal("schema 9", pg.schema(db), clean)
     check_initial_state(pg, db, 1004)
     equal("legacy rows", pg.facts(db, legacy=True), facts)
     current = pg.sequences(db)
@@ -213,7 +213,7 @@ def check_upgraded(pg, legacy, clean, phase):
         AND e.closed_by IS NULL AND e.reset_by IS NULL
         AND manager.changed AND manager.enabled AND r.name IN ('ADMIN','MANAGER')"""), "20004")
     equal("version and catalog", pg.sql(db, """
-        SELECT version,revision FROM redesign_schema CROSS JOIN catalog_revision"""), "8|0")
+        SELECT version,revision FROM redesign_schema CROSS JOIN catalog_revision"""), "9|0")
     additional = pg.sql(db, """
         SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY 1""").splitlines()
     empty = sorted(set(additional) - set(TABLES) -
@@ -234,7 +234,7 @@ def drill(pg, major):
     pg.execute("createdb", "-U", "postgres", "clean")
     pg.stage("clean", f"{ROOT}/db_scripts/.")
     pg.install("clean", "clean")
-    equal("clean version", pg.sql("clean", "SELECT version FROM redesign_schema"), "8")
+    equal("clean version", pg.sql("clean", "SELECT version FROM redesign_schema"), "9")
     check_initial_state(pg, "clean", 3)
     clean = pg.schema("clean")
 

@@ -64,7 +64,7 @@ def verify(pg, db, baseline, upgraded=False, corrected=False):
             WHERE a.submitted IS NULL OR m.submitted IS NULL
                OR m.day IS DISTINCT FROM (a.submitted AT TIME ZONE 'America/New_York')::date
         """), "0")
-        equal("version", pg.sql(db, "SELECT version FROM redesign_schema"), "8")
+        equal("version", pg.sql(db, "SELECT version FROM redesign_schema"), "9")
         equal("type and author labels", pg.sql(db, """
             SELECT count(*) FROM user_dpms e JOIN dpms d USING(dpm_id)
             JOIN dpm_groups g USING(dpm_group_id) JOIN users u ON e.create_id=u.id

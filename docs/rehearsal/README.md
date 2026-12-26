@@ -2,6 +2,8 @@
 
 **Synthetic recovery passed on PostgreSQL 16.13 and 17.12. Keep release on hold.** Both versions reproduced an independent bootstrap failure in the source associated with the previous release. The hosted patch reported for planning was 17.11. These runs establish neither the live schema nor enough free space in a 1 GB plan.
 
+The figures below describe schema version 8. Version 9 adds [one nullable column](../../db_scripts/migrations/014-client-limits.sql) for recovery limits. `drill.py`, `observed.py` and `preflight-test.py` passed again with it.
+
 ## Reproduce
 
 Use Python 3, Git history containing `cd40d563`, Docker and the two cached images below. Run from the backend root.

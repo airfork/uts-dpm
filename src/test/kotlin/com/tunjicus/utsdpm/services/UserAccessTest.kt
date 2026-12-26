@@ -78,7 +78,7 @@ class UserAccessTest {
       val current = "current@example.invalid"
 
       synchronized(access) {
-        access.request(stale)
+        access.request(stale, "203.0.113.1")
         tx.executeWithoutResult {
           // The authenticated actor may already be managed by the request's JPA session.
           val original = repository.findById(8).orElseThrow()
@@ -90,7 +90,7 @@ class UserAccessTest {
         }
         assertThat(db.queryForObject("select username from users where id=8", String::class.java)).isEqualTo(current)
         assertThat(db.queryForObject("select firstname from users where id=8", String::class.java)).isEqualTo("Renamed")
-        access.request(current)
+        access.request(current, "203.0.113.1")
       }
       server.drain()
       assertThat(server.mail.single().to).isEqualTo(current)

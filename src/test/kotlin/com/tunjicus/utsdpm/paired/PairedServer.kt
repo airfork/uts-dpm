@@ -194,8 +194,8 @@ internal class PairedServer(
 
   fun ready() {
     val jdbc = context.getBean(JdbcTemplate::class.java)
-    check(jdbc.queryForObject("SELECT version FROM redesign_schema", Int::class.java) == 8)
-    check(jdbc.queryForObject("SELECT version FROM paired_fixture", Int::class.java) == 8)
+    check(jdbc.queryForObject("SELECT version FROM redesign_schema", Int::class.java) == 9)
+    check(jdbc.queryForObject("SELECT version FROM paired_fixture", Int::class.java) == 9)
   }
 
   // All @Async calls share the single worker. A queued barrier waits for previously submitted mail.
