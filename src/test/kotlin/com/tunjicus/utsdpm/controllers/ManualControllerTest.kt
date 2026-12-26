@@ -27,6 +27,11 @@ class ManualControllerTest {
         assertThat(status("$manual/acknowledge", "")).isEqualTo(409)
         assertThat(status("$manual/execute", """{"override":true}""")).isEqualTo(409)
         assertThat(status("$manual/execute", "{")).isEqualTo(400)
+        // PostgreSQL would store a lone surrogate as "?" and refuse the identical retry.
+        for (field in listOf("\"notes\":\"\"" to "\"notes\":\"\\ud83d\"", "EB4" to "\\ud83d")) {
+          val broken = input.replace(field.first, field.second)
+          assertThat(status("dpms/manual/${UUID.randomUUID()}/register", broken)).describedAs(broken).isEqualTo(400)
+        }
         val decision = "dpms/decisions/${UUID.randomUUID()}/register"
         assertThat(status(decision, "{", http.token("manager@example.invalid"))).isEqualTo(400)
         assertThat(http.send("auth/session", staff).statusCode()).isEqualTo(200)

@@ -53,16 +53,17 @@ interface UserRepository : JpaRepository<User, Int> {
   )
   fun addressTaken(email: String, exceptId: Int?): Boolean
 
-  // Verify the exact account state used to check the old password at the write boundary.
+  // Verify the credentials used to check the old password at the write boundary.
+  // A balance or assignment edit also advances revision and must not end a password setup.
   @Transactional
   @Modifying(flushAutomatically = true, clearAutomatically = true)
   @Query(
     value = """
       UPDATE users SET password = :newHash, changed = true
-      WHERE id = :id AND enabled AND revision = :revision
+      WHERE id = :id AND enabled AND credential_revision = :credentialRevision
         AND changed IS NOT TRUE AND password = :oldHash
     """,
     nativeQuery = true
   )
-  fun completePasswordSetup(id: Int, revision: Long, oldHash: String, newHash: String): Int
+  fun completePasswordSetup(id: Int, credentialRevision: Long, oldHash: String, newHash: String): Int
 }

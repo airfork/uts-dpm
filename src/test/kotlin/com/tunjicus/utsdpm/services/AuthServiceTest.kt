@@ -89,7 +89,7 @@ class AuthServiceTest : BaseIntegrationTest() {
 
   @ParameterizedTest
   @ValueSource(booleans = [true, false])
-  fun `password setup rejects disable or revision change after credential verification`(disable: Boolean) {
+  fun `password setup rejects disable or credential change after credential verification`(disable: Boolean) {
     withCommittedDriver { id, tx ->
       val request = ChangePasswordDto().apply {
         currentPassword = "original"
@@ -100,7 +100,7 @@ class AuthServiceTest : BaseIntegrationTest() {
       `when`(passwordEncoder.encode("newPassword")).thenAnswer {
         // Hibernate create-drop has no revision trigger, so exercise each guard separately.
         tx.executeWithoutResult {
-          val update = if (disable) "enabled=false" else "revision=revision+1"
+          val update = if (disable) "enabled=false" else "credential_revision=credential_revision+1"
           assertThat(db.update("update users set $update where id=?", id)).isOne()
         }
         "newHash"
@@ -115,6 +115,31 @@ class AuthServiceTest : BaseIntegrationTest() {
       assertThat(persisted.enabled).isEqualTo(!disable)
       assertThat(persisted.password).isEqualTo("original")
       assertThat(persisted.changed).isFalse()
+    }
+  }
+
+  @Test
+  fun `password setup survives a balance edit after credential verification`() {
+    withCommittedDriver { id, tx ->
+      `when`(passwordEncoder.matches("original", "original")).thenReturn(true)
+      `when`(passwordEncoder.encode("newPassword")).thenAnswer {
+        tx.executeWithoutResult {
+          assertThat(db.update("update users set points=points+2, revision=revision+1 where id=?", id)).isOne()
+        }
+        "newHash"
+      }
+      tx.executeWithoutResult {
+        authenticate(userRepository.findById(id).get())
+        authService.changePassword(ChangePasswordDto().apply {
+          currentPassword = "original"
+          newPassword = "newPassword"
+          confirmPassword = newPassword
+        })
+      }
+      val persisted = userRepository.findById(id).get()
+      assertThat(persisted.password).isEqualTo("newHash")
+      assertThat(persisted.changed).isTrue()
+      assertThat(persisted.points).isEqualTo(2)
     }
   }
 

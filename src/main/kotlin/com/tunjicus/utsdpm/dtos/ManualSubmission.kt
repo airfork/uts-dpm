@@ -23,7 +23,10 @@ data class ManualInput(
     // Reject scalar coercions (e.g. a fractional account ID) and missing
     // revisions. A missing revision must never default to revision zero.
     fun parse(body: Map<String, Any?>): ManualInput {
-      fun text(key: String) = requireNotNull(body[key] as? String).also { require('\u0000' !in it) }
+      // PostgreSQL cannot keep a NUL or a lone surrogate, so an identical retry would not match.
+      fun text(key: String) = requireNotNull(body[key] as? String).also {
+        require('\u0000' !in it && Charsets.UTF_8.newEncoder().canEncode(it))
+      }
       fun code(key: String) = text(key).trim().also { require(it.length in 1..5) }
       fun id(key: String) = requireNotNull(body[key] as? Int).also { require(it > 0) }
       fun revision(key: String) = when (val number = body[key]) {

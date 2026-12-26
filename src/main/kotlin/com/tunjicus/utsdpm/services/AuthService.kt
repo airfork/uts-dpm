@@ -83,7 +83,7 @@ class AuthService(
     }
     val newHash = requireNotNull(passwordEncoder.encode(dto.newPassword!!))
     val updated = userRepository.completePasswordSetup(
-      currentUser.id!!, currentUser.revision, currentUser.password!!, newHash
+      currentUser.id!!, currentUser.credentialRevision, currentUser.password!!, newHash
     )
     if (updated != 1) throw UsernameNotFoundException("Account changed during password setup")
   }
