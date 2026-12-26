@@ -1,8 +1,8 @@
 <!doctype html>
-<html lang="und" dir="auto" xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
+<html lang="en" dir="auto" xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
 
 <head>
-  <title>DPM Received - ${dpmType}</title>
+  <title>${subject}</title>
   <!--[if !mso]><!-->
   <meta http-equiv="X-UA-Compatible" content="IE=edge">
   <!--<![endif]-->
@@ -57,13 +57,6 @@
       .mj-outlook-group-fix { width:100% !important; }
     </style>
     <![endif]-->
-  <!--[if !mso]><!-->
-  <link href="https://fonts.googleapis.com/css?family=Poppins:400,600" rel="stylesheet" type="text/css">
-  <style type="text/css">
-    @import url(https://fonts.googleapis.com/css?family=Poppins:400,600);
-
-  </style>
-  <!--<![endif]-->
   <style type="text/css">
     @media only screen and (min-width:480px) {
       .mj-column-per-100 {
@@ -80,29 +73,24 @@
     }
 
   </style>
-  <style type="text/css">
-    .gradient-btn a {
-      background: linear-gradient(to right, #232d4b, #4a5568) !important;
-    }
-
-  </style>
 </head>
 
-<body style="word-spacing:normal;background-color:#f3f3f3;">
-  <div aria-label="DPM Received - ${dpmType}" aria-roledescription="email" style="background-color:#f3f3f3;" role="article" lang="und" dir="auto">
-    <!--[if mso | IE]><table align="center" border="0" cellpadding="0" cellspacing="0" class="" role="presentation" style="width:600px;" width="600" ><tr><td style="line-height:0px;font-size:0px;mso-line-height-rule:exactly;"><![endif]-->
-    <div style="margin:0px auto;max-width:600px;">
-      <table align="center" border="0" cellpadding="0" cellspacing="0" role="presentation" style="width:100%;">
+<body style="word-spacing:normal;background-color:#EFF4FA;">
+  <div style="display:none;font-size:1px;color:#ffffff;line-height:1px;max-height:0px;max-width:0px;opacity:0;overflow:hidden;">${preheader!"Sign in to UTS DPM to review your balance."}</div>
+  <div aria-label="${subject}" aria-roledescription="email" style="background-color:#EFF4FA;" role="article" lang="en" dir="auto">
+    <!--[if mso | IE]><table align="center" border="0" cellpadding="0" cellspacing="0" class="" role="presentation" style="width:560px;" width="560" bgcolor="#232D4B" ><tr><td style="line-height:0px;font-size:0px;mso-line-height-rule:exactly;"><![endif]-->
+    <div style="background:#232D4B;background-color:#232D4B;margin:0px auto;max-width:560px;">
+      <table align="center" border="0" cellpadding="0" cellspacing="0" role="presentation" style="background:#232D4B;background-color:#232D4B;width:100%;">
         <tbody>
           <tr>
-            <td style="direction:ltr;font-size:0px;padding:24px 0 16px 0;text-align:center;">
-              <!--[if mso | IE]><table role="presentation" border="0" cellpadding="0" cellspacing="0"><tr><td class="" style="vertical-align:top;width:600px;" ><![endif]-->
+            <td style="border-bottom:3px solid #E57200;direction:ltr;font-size:0px;padding:4px 0;text-align:center;">
+              <!--[if mso | IE]><table role="presentation" border="0" cellpadding="0" cellspacing="0"><tr><td class="" style="vertical-align:top;width:560px;" ><![endif]-->
               <div class="mj-column-per-100 mj-outlook-group-fix" style="font-size:0px;text-align:left;direction:ltr;display:inline-block;vertical-align:top;width:100%;">
                 <table border="0" cellpadding="0" cellspacing="0" role="presentation" style="vertical-align:top;" width="100%">
                   <tbody>
                     <tr>
-                      <td align="center" style="font-size:0px;padding:10px 25px;word-break:break-word;">
-                        <div style="font-family:Poppins, Arial, 'Helvetica Neue', Helvetica, sans-serif;font-size:24px;font-weight:600;line-height:1.5;text-align:center;color:#232d4b;">UTS DPM</div>
+                      <td align="left" style="font-size:0px;padding:8px 24px;word-break:break-word;">
+                        <div style="font-family:Segoe UI, Arial, sans-serif;font-size:18px;font-weight:bold;line-height:1.5;text-align:left;color:#FFFFFF;">UTS DPM</div>
                       </td>
                     </tr>
                   </tbody>
@@ -114,78 +102,44 @@
         </tbody>
       </table>
     </div>
-    <!--[if mso | IE]></td></tr></table><table align="center" border="0" cellpadding="0" cellspacing="0" class="" role="presentation" style="width:600px;" width="600" ><tr><td style="line-height:0px;font-size:0px;mso-line-height-rule:exactly;"><![endif]-->
-    <div style="margin:0px auto;max-width:600px;">
-      <table align="center" border="0" cellpadding="0" cellspacing="0" role="presentation" style="width:100%;">
+    <!--[if mso | IE]></td></tr></table><table align="center" border="0" cellpadding="0" cellspacing="0" class="" role="presentation" style="width:560px;" width="560" bgcolor="#FFFFFF" ><tr><td style="line-height:0px;font-size:0px;mso-line-height-rule:exactly;"><![endif]-->
+    <div style="background:#FFFFFF;background-color:#FFFFFF;margin:0px auto;max-width:560px;">
+      <table align="center" border="0" cellpadding="0" cellspacing="0" role="presentation" style="background:#FFFFFF;background-color:#FFFFFF;width:100%;">
         <tbody>
           <tr>
-            <td style="direction:ltr;font-size:0px;padding:0 16px 24px 16px;text-align:center;">
-              <!--[if mso | IE]><table role="presentation" border="0" cellpadding="0" cellspacing="0"><tr><td class="" width="600px" ><table align="center" border="0" cellpadding="0" cellspacing="0" class="" role="presentation" style="width:568px;" width="568" bgcolor="#ffffff" ><tr><td style="line-height:0px;font-size:0px;mso-line-height-rule:exactly;"><![endif]-->
-              <div style="background:#ffffff;background-color:#ffffff;margin:0px auto;max-width:568px;border-radius:16px;overflow:hidden;">
-                <table align="center" border="0" cellpadding="0" cellspacing="0" role="presentation" style="background:#ffffff;background-color:#ffffff;width:100%;border-collapse:separate;">
-                  <tbody>
-                    <tr>
-                      <td style="border:1px solid #e5e5e5;border-radius:16px;direction:ltr;font-size:0px;padding:32px;text-align:center;">
-                        <!--[if mso | IE]><table role="presentation" border="0" cellpadding="0" cellspacing="0"><tr><td class="" style="vertical-align:top;width:502px;" ><![endif]-->
-                        <div class="mj-column-per-100 mj-outlook-group-fix" style="font-size:0px;text-align:left;direction:ltr;display:inline-block;vertical-align:top;width:100%;">
-                          <table border="0" cellpadding="0" cellspacing="0" role="presentation" style="vertical-align:top;" width="100%">
-                            <tbody>
-                              <tr>
-                                <td align="left" style="font-size:0px;padding:10px 25px;padding-bottom:8px;word-break:break-word;">
-                                  <div style="font-family:Poppins, Arial, 'Helvetica Neue', Helvetica, sans-serif;font-size:18px;font-weight:600;line-height:1.5;text-align:left;color:#333333;">${name},</div>
-                                </td>
-                              </tr>
-                              <tr>
-                                <td align="left" style="font-size:0px;padding:10px 25px;padding-bottom:16px;word-break:break-word;">
-                                  <div style="font-family:Poppins, Arial, 'Helvetica Neue', Helvetica, sans-serif;font-size:14px;line-height:1.5;text-align:left;color:#6b7280;">DPM Received on ${receivedDate}</div>
-                                </td>
-                              </tr>
-                              <tr>
-                                <td align="left" style="font-size:0px;padding:10px 25px;padding-bottom:24px;word-break:break-word;">
-                                  <div style="font-family:Poppins, Arial, 'Helvetica Neue', Helvetica, sans-serif;font-size:14px;line-height:1.5;text-align:left;color:#333333;">You received a <strong>${dpmType}</strong> DPM. If you have any questions about this, please contact ${manager} directly.</div>
-                                </td>
-                              </tr>
-                              <tr>
-                                <td align="center" class="gradient-btn" style="font-size:0px;padding:10px 25px;word-break:break-word;">
-                                  <table border="0" cellpadding="0" cellspacing="0" role="presentation" style="border-collapse:separate;line-height:100%;">
-                                    <tbody>
-                                      <tr>
-                                        <td align="center" bgcolor="#232d4b" role="presentation" style="border:none;border-radius:8px;cursor:auto;mso-padding-alt:14px 28px;background:#232d4b;" valign="middle">
-                                          <a href="${url}" style="display:inline-block;background:#232d4b;color:#ffffff;font-family:Poppins, Arial, 'Helvetica Neue', Helvetica, sans-serif;font-size:14px;font-weight:600;line-height:120%;margin:0;text-decoration:none;text-transform:none;padding:14px 28px;mso-padding-alt:0px;border-radius:8px;" target="_blank"> View DPMs </a>
-                                        </td>
-                                      </tr>
-                                    </tbody>
-                                  </table>
-                                </td>
-                              </tr>
-                            </tbody>
-                          </table>
-                        </div>
-                        <!--[if mso | IE]></td></tr></table><![endif]-->
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-              <!--[if mso | IE]></td></tr></table></td></tr></table><![endif]-->
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-    <!--[if mso | IE]></td></tr></table><table align="center" border="0" cellpadding="0" cellspacing="0" class="" role="presentation" style="width:600px;" width="600" ><tr><td style="line-height:0px;font-size:0px;mso-line-height-rule:exactly;"><![endif]-->
-    <div style="margin:0px auto;max-width:600px;">
-      <table align="center" border="0" cellpadding="0" cellspacing="0" role="presentation" style="width:100%;">
-        <tbody>
-          <tr>
-            <td style="direction:ltr;font-size:0px;padding:16px 0 24px 0;text-align:center;">
-              <!--[if mso | IE]><table role="presentation" border="0" cellpadding="0" cellspacing="0"><tr><td class="" style="vertical-align:top;width:600px;" ><![endif]-->
+            <td style="direction:ltr;font-size:0px;padding:16px 0;text-align:center;">
+              <!--[if mso | IE]><table role="presentation" border="0" cellpadding="0" cellspacing="0"><tr><td class="" style="vertical-align:top;width:560px;" ><![endif]-->
               <div class="mj-column-per-100 mj-outlook-group-fix" style="font-size:0px;text-align:left;direction:ltr;display:inline-block;vertical-align:top;width:100%;">
                 <table border="0" cellpadding="0" cellspacing="0" role="presentation" style="vertical-align:top;" width="100%">
                   <tbody>
                     <tr>
-                      <td align="center" style="font-size:0px;padding:10px 25px;word-break:break-word;">
-                        <div style="font-family:Poppins, Arial, 'Helvetica Neue', Helvetica, sans-serif;font-size:12px;line-height:1.5;text-align:center;color:#6b7280;">&copy; ${year} University Transit Service. All rights reserved.</div>
+                      <td align="left" style="font-size:0px;padding:8px 24px;word-break:break-word;">
+                        <div style="font-family:Segoe UI, Arial, sans-serif;font-size:21px;font-weight:bold;line-height:1.5;text-align:left;color:#232D4B;">${subject}</div>
+                      </td>
+                    </tr>
+                    <tr>
+                      <td align="left" style="font-size:0px;padding:8px 24px;word-break:break-word;">
+                        <div style="font-family:Segoe UI, Arial, sans-serif;font-size:16px;line-height:1.5;text-align:left;color:#232D4B;">${explanation}<#if explanation?has_content><br /><br /></#if>
+                          <strong>${typeName}</strong><br /> Balance change <strong>${change}</strong><br /> Shift date ${shiftDate}<#if block?trim?has_content><br />Block ${block}</#if>
+                        </div>
+                      </td>
+                    </tr>
+                    <tr>
+                      <td align="left" style="font-size:0px;padding:16px 24px;word-break:break-word;">
+                        <table border="0" cellpadding="0" cellspacing="0" role="presentation" style="border-collapse:separate;line-height:100%;">
+                          <tbody>
+                            <tr>
+                              <td align="center" bgcolor="#232D4B" role="presentation" style="border:none;border-radius:8px;cursor:auto;mso-padding-alt:14px 24px;background:#232D4B;" valign="middle">
+                                <a href="${url}" style="display:inline-block;background:#232D4B;color:#FFFFFF;font-family:Segoe UI, Arial, sans-serif;font-size:16px;font-weight:bold;line-height:120%;margin:0;text-decoration:none;text-transform:none;padding:14px 24px;mso-padding-alt:0px;border-radius:8px;" target="_blank"> ${action} </a>
+                              </td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      </td>
+                    </tr>
+                    <tr>
+                      <td align="left" style="font-size:0px;padding:8px 24px;word-break:break-word;">
+                        <div style="font-family:Segoe UI, Arial, sans-serif;font-size:16px;line-height:1.5;text-align:left;color:#232D4B;">Questions? Contact ${contact}.</div>
                       </td>
                     </tr>
                   </tbody>

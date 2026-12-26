@@ -52,6 +52,12 @@ class MockShiftProviderTest : BaseIntegrationTest() {
     LOGGER.info("Generated ${shifts.size} shifts for ${3} users")
 
     assertThat(shifts).hasSize(3)
+    val wire = objectMapper.valueToTree<com.fasterxml.jackson.databind.JsonNode>(shifts)
+    assertThat(wire.map { it.path("SHIFT_ID").asText() }).doesNotContain("").doesNotHaveDuplicates()
+    assertThat(wire.map { it.path("W2W_EMPLOYEE_ID").asText() }).doesNotContain("").doesNotHaveDuplicates()
+    assertThat(provider.getAssignedShifts()).isEqualTo(shifts)
+    val body = objectMapper.writeValueAsString(mapOf("AssignedShiftList" to shifts))
+    assertThat(readSyntheticShifts(body)).isEqualTo(shifts)
     assertThat(shifts.map { "${it.firstName} ${it.lastName}" })
         .containsExactlyInAnyOrder("John Doe", "Jane Smith", "Bob Johnson")
     assertThat(shifts).allMatch { it.published == "Y" }
@@ -134,6 +140,8 @@ class MockShiftProviderTest : BaseIntegrationTest() {
     val shifts = provider.getAssignedShifts()
 
     assertThat(shifts).hasSize(10)
+    assertThat(shifts.map { it.startTime }).contains("12:00pm")
+    assertThat(shifts.map { it.endTime }).contains("10:00am", "12:00pm")
     // All shifts should have unique block identifiers based on index
     val blocks = shifts.map { it.block }
     LOGGER.info("Generated blocks: $blocks")

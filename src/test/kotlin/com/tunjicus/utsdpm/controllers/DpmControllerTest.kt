@@ -30,7 +30,7 @@ class DpmControllerTest {
 
   @Test
   @WithMockUser(roles = ["ADMIN"])
-  fun `should create DPM on POST dpms`() {
+  fun `legacy name-based creation cannot bypass registration`() {
     val postDto =
         PostDpmDto(
             driver = "John Doe",
@@ -47,9 +47,9 @@ class DpmControllerTest {
             post("/api/dpms")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(postDto)))
-        .andExpect(status().isCreated)
+        .andExpect(status().is4xxClientError)
 
-    verify(userDpmService).newDpm(postDto)
+    org.mockito.Mockito.verifyNoInteractions(userDpmService)
   }
 
   @Test
@@ -109,7 +109,7 @@ class DpmControllerTest {
 
   @Test
   @WithMockUser(roles = ["MANAGER"])
-  fun `should update DPM on PATCH dpms id`() {
+  fun `legacy patch cannot bypass the reviewed decision`() {
     val patchDto = PatchDpmDto(points = 15, approved = true, ignored = false)
 
     mockMvc
@@ -117,9 +117,9 @@ class DpmControllerTest {
             patch("/api/dpms/1")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(patchDto)))
-        .andExpect(status().isOk)
+        .andExpect(status().is4xxClientError)
 
-    verify(userDpmService).updateDpm(1, patchDto)
+    org.mockito.Mockito.verifyNoInteractions(userDpmService)
   }
 
   @Test
@@ -173,18 +173,15 @@ class DpmControllerTest {
 
   @Test
   @WithMockUser(roles = ["ADMIN"])
-  fun `should update DPM groups on PUT dpms list`() {
-    val putDpmType = PutDpmTypeDto(dpmType = "Late Arrival", points = 10)
-    val putGroupDto = PutDpmGroupDto(groupName = "Attendance", dpms = listOf(putDpmType))
-
+  fun `legacy list replacement cannot bypass the reviewed catalog command`() {
     mockMvc
         .perform(
             put("/api/dpms/list")
                 .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(listOf(putGroupDto))))
-        .andExpect(status().isOk)
+                .content("""[{"groupName":"Day","dpms":[{"dpmType":"Late","points":10}]}]"""))
+        .andExpect(status().is4xxClientError)
 
-    verify(dpmService).updateDpms(listOf(putGroupDto))
+    org.mockito.Mockito.verifyNoInteractions(dpmService)
   }
 
   @Test

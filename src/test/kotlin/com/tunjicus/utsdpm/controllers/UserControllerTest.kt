@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test
 import org.mockito.kotlin.any
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.verifyNoInteractions
 import org.mockito.kotlin.whenever
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
@@ -34,7 +35,7 @@ class UserControllerTest {
   @MockitoBean private lateinit var jwtProvider: JwtProvider
 
   @Test
-  @WithMockUser
+  @WithMockUser(roles = ["SUPERVISOR"])
   fun `should return all user names on GET users names`() {
     val usernames = listOf(UsernameDto(1, "John Doe"), UsernameDto(2, "Jane Smith"))
 
@@ -58,23 +59,29 @@ class UserControllerTest {
     val userDetail =
         GetUserDetailDto(
             email = "test@example.com",
+            addressRevision = 0,
             firstname = "John",
             lastname = "Doe",
             points = 10,
             manager = "Manager Name",
             role = "DRIVER",
             fullTime = true,
-            managers = listOf("Manager Name"))
+            accessKind = "RESET",
+            managerId = 4, revision = 6, reportCount = 2)
 
     whenever(userService.findById(1)).thenReturn(userDetail)
 
     mockMvc
-        .perform(get("/api/users/1"))
+        .perform(get("/api/users/1/profile"))
         .andExpect(status().isOk)
         .andExpect(jsonPath("$.email").value("test@example.com"))
         .andExpect(jsonPath("$.firstname").value("John"))
         .andExpect(jsonPath("$.lastname").value("Doe"))
         .andExpect(jsonPath("$.points").value(10))
+        .andExpect(jsonPath("$.managerId").value(4))
+        .andExpect(jsonPath("$.revision").value(6))
+        .andExpect(jsonPath("$.reportCount").value(2))
+        .andExpect(jsonPath("$.accessKind").value("RESET"))
 
     verify(userService).findById(1)
   }
@@ -88,9 +95,7 @@ class UserControllerTest {
           firstname = "UpdatedFirst"
           lastname = "UpdatedLast"
           role = "DRIVER"
-          manager = "Manager"
-          fullTime = true
-          points = 20
+          revision = 6
         }
 
     mockMvc
@@ -105,6 +110,18 @@ class UserControllerTest {
 
   @Test
   @WithMockUser(roles = ["ADMIN"])
+  fun `profile PATCH rejects balance and employment fields even if null or paired with name changes`() {
+    for (field in listOf(""""points":0""", """"points":null""", """"fullTime":false""", """"fullTime":null""")) {
+      for (body in listOf("{$field}", """{"firstname":"Edited",$field}""")) {
+        mockMvc.perform(patch("/api/users/1").contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isBadRequest)
+      }
+    }
+    verifyNoInteractions(userService)
+  }
+
+  @Test
+  @WithMockUser(roles = ["ADMIN"])
   fun `should create user on POST users`() {
     val createDto =
         CreateUserDto().apply {
@@ -112,7 +129,7 @@ class UserControllerTest {
           firstname = "New"
           lastname = "User"
           role = "DRIVER"
-          manager = "Manager"
+          managerId = 4
           fullTime = true
         }
 
@@ -128,10 +145,12 @@ class UserControllerTest {
 
   @Test
   @WithMockUser(roles = ["ADMIN"])
-  fun `should delete user on DELETE users by id`() {
-    mockMvc.perform(delete("/api/users/1")).andExpect(status().isOk)
-
-    verify(userService).deleteUser(1)
+  fun `legacy account removal and point balance routes never invoke a service even for admins`() {
+    mockMvc.perform(delete("/api/users/1")).andExpect(status().isMethodNotAllowed)
+    mockMvc.perform(patch("/api/users/points/reset")).andExpect(status().isNotFound)
+    mockMvc.perform(get("/api/users/1/points")).andExpect(status().isNotFound)
+    mockMvc.perform(get("/api/users/points")).andExpect(status().isNotFound)
+    verifyNoInteractions(userService)
   }
 
   @Test
@@ -153,25 +172,7 @@ class UserControllerTest {
 
   @Test
   @WithMockUser(roles = ["ADMIN"])
-  fun `should reset point balances on PATCH users points reset`() {
-    mockMvc.perform(patch("/api/users/points/reset")).andExpect(status().isOk)
-
-    verify(userService).resetPointBalances()
-  }
-
-  @Test
-  @WithMockUser(roles = ["ADMIN"])
-  fun `should send points email on GET users by id points`() {
-    mockMvc.perform(get("/api/users/1/points")).andExpect(status().isOk)
-
-    verify(userService).sendPointsEmail(1)
-  }
-
-  @Test
-  @WithMockUser(roles = ["ADMIN"])
-  fun `should reset user password on GET users by id reset`() {
-    mockMvc.perform(get("/api/users/1/reset")).andExpect(status().isOk)
-
-    verify(userService).resetPassword(1)
+  fun `old password reset GET no longer exists`() {
+    mockMvc.perform(get("/api/users/1/reset")).andExpect(status().isNotFound)
   }
 }

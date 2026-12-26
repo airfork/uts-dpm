@@ -1,155 +1,138 @@
 package com.tunjicus.utsdpm.services
 
-import com.tunjicus.utsdpm.dtos.AutogenDpmDto
-import com.tunjicus.utsdpm.dtos.AutogenWrapperDto
-import com.tunjicus.utsdpm.entities.AutoSubmission
-import com.tunjicus.utsdpm.exceptions.AutoSubmitAlreadyCalledException
-import com.tunjicus.utsdpm.helpers.BlockComparator
-import com.tunjicus.utsdpm.helpers.FormatHelpers
-import com.tunjicus.utsdpm.models.AutogenDpm
+import com.fasterxml.jackson.databind.ObjectMapper
+import com.tunjicus.utsdpm.dtos.Batch
+import com.tunjicus.utsdpm.dtos.BatchInput
+import com.tunjicus.utsdpm.dtos.Excluded
 import com.tunjicus.utsdpm.models.Shift
-import com.tunjicus.utsdpm.repositories.AutoSubmissionRepository
-import com.tunjicus.utsdpm.repositories.W2WColorRepository
-import org.slf4j.LoggerFactory
-import org.springframework.scheduling.annotation.Scheduled
+import java.sql.Timestamp
+import java.time.Clock
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
+import org.springframework.http.HttpStatus
+import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
-import java.util.concurrent.CopyOnWriteArrayList
+import org.springframework.web.server.ResponseStatusException
 
 @Service
 class AutogenService(
-    private val autoSubmissionRepository: AutoSubmissionRepository,
-    private val userDpmService: UserDpmService,
-    private val authService: AuthService,
-    private val w2wColorRepository: W2WColorRepository,
-    private val shiftProvider: ShiftProvider
+    private val db: JdbcTemplate,
+    private val mapper: ObjectMapper,
+    private val clock: Clock,
+    private val provider: ShiftProvider,
+    private val preview: BatchPreview,
 ) {
-  fun autogenDtos(): AutogenWrapperDto {
-    LOGGER.debug("autogenDtos() called - checking if already submitted today")
+  private fun today() = clock.instant().atZone(TimeService.ZONE_ID).toLocalDate()
 
-    if (!alreadyCalledToday()) {
-      LOGGER.debug("Not yet submitted today - generating new autogen DPMs")
-      val dpms = autogen().map(AutogenDpmDto::from)
-      LOGGER.debug("Generated {} autogen DPM DTOs", dpms.size)
-      return AutogenWrapperDto(dpms = dpms)
-    }
-
-    LOGGER.debug("Already submitted today - returning cached/regenerated DPMs")
-    // handle case where app restarts and DPMs have already been submitted
-    if (autogenDpms.isEmpty()) {
-      LOGGER.debug("Cache is empty after restart - regenerating DPMs")
-      autogenDpms.addAll(autogen().map(AutogenDpmDto::from))
-    }
-    return AutogenWrapperDto(
-        FormatHelpers.submittedAt(
-            lastSubmission().submitted.withZoneSameInstant(TimeService.ZONE_ID)),
-        autogenDpms)
+  // The remote feed cannot participate in the database transaction. Fetch once just
+  // before locking, then rebuild from this response and the locked local state.
+  @Transactional(propagation = Propagation.NEVER)
+  fun fetch(): List<Shift> = try {
+    provider.getAssignedShifts()
+  } catch (_: Exception) {
+    // Provider exceptions can include the URL, credentials or source data.
+    throw ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE)
   }
 
-  @Transactional
-  fun autoSubmit() {
-    LOGGER.debug("autoSubmit() called - checking if already submitted today")
+  // Read the durable day reservation even after auto_submissions cleanup. A
+  // timestamp alone proves neither completeness nor the contents of a batch.
+  fun completed(day: LocalDate): Batch? = db.query("""
+      select b.snapshot, (select max(submitted) from autogen_markers where day=d.day) as submitted
+      from autogen_days d left join autogen_batches b using(day) where d.day=?
+  """, { rs, _ ->
+    rs.getString("snapshot")?.let { mapper.readValue(it, Batch::class.java) } ?: Batch(
+        day = day.toString(), state = "LEGACY", submittedAt = rs.getTimestamp("submitted")?.toInstant()?.toString(),
+        company = "", revision = 0, fingerprint = "", rows = emptyList(), excluded = Excluded(0, 0, 0),
+        issues = emptyList(), mappings = emptyList())
+  }, day).singleOrNull()
 
-    if (alreadyCalledToday()) {
-      LOGGER.warn("autoSubmit() called but already submitted today - throwing exception")
-      throw AutoSubmitAlreadyCalledException()
-    }
-
-    val dpms = autogen()
-    LOGGER.info("Submitting {} autogen DPMs", dpms.size)
-
-    val currentUser = authService.getCurrentUser()
-    LOGGER.debug("Current user for submission: {}", currentUser.username)
-
-    var successCount = 0
-    var failCount = 0
-    for (dpm in dpms) {
-      try {
-        LOGGER.debug("Creating DPM for user: {} {}, type: {}, block: {}",
-            dpm.name.split(" ").firstOrNull(), dpm.name.split(" ").lastOrNull(),
-            dpm.type.dpmName, dpm.block)
-        userDpmService.newDpm(dpm, currentUser)
-        successCount++
-      } catch (e: Exception) {
-        failCount++
-        LOGGER.warn("Exception creating autogen dpm for {}: {}", dpm.name, e.message, e)
-      }
-    }
-
-    LOGGER.info("AutoSubmit complete: {} succeeded, {} failed out of {} total",
-        successCount, failCount, dpms.size)
-
-    autogenDpms.clear()
-    autogenDpms.addAll(dpms.map(AutogenDpmDto::from))
-    autoSubmissionRepository.save(AutoSubmission())
-    LOGGER.debug("AutoSubmission record saved")
+  fun current(shifts: List<Shift>): Batch {
+    val day = today()
+    return completed(day) ?: preview.build(day, shifts)
   }
 
-  // Run daily
-  // Delay one hour so repeated starts don't trigger event
-  @Scheduled(fixedRate = 1000 * 60 * 60 * 24, initialDelay = 1000 * 60 * 60)
-  @Transactional
-  fun cleanupAutoSubmissionsTable() {
-    LOGGER.info("Running auto submissions cleanup job")
-    val monthAgo = TimeService.getTodayZonedDateTime().minusMonths(1)
-    val rowsDeleted = autoSubmissionRepository.deleteBySubmittedBefore(monthAgo)
+  // ReviewedCommands holds the roster, command and catalog locks through apply.
+  // The client may choose an account for a new employee, never supply event facts.
+  @Transactional(propagation = Propagation.MANDATORY)
+  fun validate(input: BatchInput, shifts: List<Shift>, admin: Boolean): String? {
+    val day = today()
+    val batch = input.batch
+    if (batch.day != day.toString()) return "DAY_CHANGED"
+    if (completed(day) != null) return "COMPLETE"
+    if (preview.build(day, shifts) != batch) return "STALE"
+    if (batch.rows.isEmpty() || batch.issues.isNotEmpty() || batch.rows.any { it.issues.isNotEmpty() })
+      return "INVALID"
 
-    LOGGER.info("Cleanup job complete - $rowsDeleted entries removed")
+    val choices = input.choices.associate { it.employeeId to it.person }
+    val employees = batch.rows.associate { it.employeeId to it.person }
+    if (choices.size != input.choices.size || !employees.keys.containsAll(choices.keys)) return "INVALID"
+    if (employees.any { (id, linked) ->
+          if (linked == null) id !in choices
+          else id in choices && (!admin || linked == choices[id])
+        }) return "INVALID"
+    if (choices.isNotEmpty()) {
+      val people = preview.people()
+      if (choices.values.any { people[it.id] != it }) return "STALE"
+    }
+    return null
   }
 
-  private fun alreadyCalledToday(): Boolean =
-      TimeService.getTodayDate()
-          .isEqual(
-              lastSubmission().submitted.withZoneSameInstant(TimeService.ZONE_ID).toLocalDate())
+  @Transactional(propagation = Propagation.MANDATORY)
+  fun apply(input: BatchInput, ownerId: Int): Batch {
+    // PostgreSQL rounds nanoseconds on binding. At midnight that could reserve
+    // the wrong day, so truncate first and use this single instant throughout.
+    val instant = clock.instant().truncatedTo(ChronoUnit.MICROS)
+    val day = instant.atZone(TimeService.ZONE_ID).toLocalDate()
+    if (input.batch.day != day.toString()) throw DayChangedException()
+    val submitted = Timestamp.from(instant)
+    val choices = input.choices.associate { it.employeeId to it.person }
+    val result = input.batch.copy(
+        state = "COMPLETE", submittedAt = instant.toString(),
+        rows = input.batch.rows.map { row ->
+          row.copy(person = requireNotNull(choices[row.employeeId] ?: row.person), suggestions = emptyList())
+        })
+    check(result.rows.isNotEmpty())
 
-  private fun lastSubmission(): AutoSubmission =
-      autoSubmissionRepository.findMostRecent() ?: AutoSubmission.min()
+    // The existing reservation trigger enforces uniqueness across legacy and
+    // redesigned writers. Any failure rolls back the reservation and all rows.
+    check(db.update("insert into auto_submissions(submitted) values (?)", submitted) == 1)
+    if (input.choices.isNotEmpty()) {
+      val linked = db.update("""
+          insert into employee_links(company, employee_id, user_id)
+          select ?, choice->>'employeeId', (choice->'person'->>'id')::integer
+          from jsonb_array_elements(?::jsonb) choice
+          on conflict (company, employee_id) do update set user_id=excluded.user_id
+      """, result.company, mapper.writeValueAsString(input.choices))
+      check(linked == input.choices.size) { "Incomplete employee links" }
+    }
 
-  private fun autogen(): List<AutogenDpm> {
-    LOGGER.debug("Building DPM color map from active W2W colors")
-    val dpmColorMap =
-        w2wColorRepository
-            .findAllActiveWithDpms()
-            .associate {
-              it.colorCode to
-                  it.dpms?.filter { dpm -> dpm.active }?.maxByOrNull { dpm -> dpm.updatedAt }
-            }
-            .filterValues { it != null }
-            .mapValues { it.value!! }
-
-    LOGGER.debug("DPM color map built with {} entries: {}",
-        dpmColorMap.size, dpmColorMap.keys)
-
-    LOGGER.debug("Fetching assigned shifts from provider")
-    val allShifts = getAssignedShifts()
-    LOGGER.debug("Retrieved {} total shifts", allShifts.size)
-
-    val filteredByColor = allShifts.filter { it.colorId in dpmColorMap }
-    LOGGER.debug("After color filter: {} shifts (filtered {} without matching color)",
-        filteredByColor.size, allShifts.size - filteredByColor.size)
-
-    val filteredByBlock = filteredByColor.filter { it.block.startsWith("[") }
-    LOGGER.debug("After block filter: {} shifts (filtered {} without '[' prefix)",
-        filteredByBlock.size, filteredByColor.size - filteredByBlock.size)
-
-    val filteredByPublished = filteredByBlock.filter { "Y".equals(it.published, true) }
-    LOGGER.debug("After published filter: {} shifts (filtered {} not published)",
-        filteredByPublished.size, filteredByBlock.size - filteredByPublished.size)
-
-    val result = filteredByPublished
-        .mapNotNull { AutogenDpm.from(it, dpmColorMap) }
-        .sortedWith(BlockComparator())
-
-    LOGGER.debug("Final autogen result: {} DPMs after sorting", result.size)
+    // Project events from the exact snapshot we persist. A set insert returns
+    // a definitive row count, including when a trigger silently skips a row.
+    // Database triggers freeze authorship and the original group/type labels.
+    val snapshot = mapper.writeValueAsString(result)
+    val claimed = db.update("""
+        insert into autogen_shifts(company, shift_id, day)
+        select ?, item->>'shiftId', ? from jsonb_array_elements(?::jsonb->'rows') item
+    """, result.company, day, snapshot)
+    check(claimed == result.rows.size) { "Incomplete AutoGen shift reservations" }
+    val inserted = db.update("""
+        insert into user_dpms
+            (create_id, user_id, dpm_id, date, block, location, start_time, end_time, notes,
+             points, original_suggestion, created_at, source, disposition)
+        select ?, (item->'person'->>'id')::integer, (item->'mapping'->>'typeId')::integer,
+               ?, item->>'block', item->>'location', (item->>'start')::time, (item->>'end')::time,
+               item->>'notes', (item->'mapping'->>'points')::smallint,
+               (item->'mapping'->>'points')::smallint, ?, 'AUTOGEN', 'PENDING'
+        from jsonb_array_elements(?::jsonb->'rows') item
+    """, ownerId, day, submitted, snapshot)
+    check(inserted == result.rows.size) { "Incomplete AutoGen batch" }
+    val recipients = result.rows.map { it.person!!.id }.distinct()
+    check(db.update("""
+        insert into autogen_batches(day, snapshot, account_ids) values (?, ?::jsonb, ?::integer[])
+    """, day, snapshot, recipients.joinToString(",", "{", "}")) == 1)
+    if (today() != day) throw DayChangedException()
     return result
-  }
-
-  fun getAssignedShifts(): List<Shift> {
-    return shiftProvider.getAssignedShifts()
-  }
-
-  companion object {
-    private val LOGGER = LoggerFactory.getLogger(AutogenService::class.java)
-    private val autogenDpms = CopyOnWriteArrayList<AutogenDpmDto>()
   }
 }

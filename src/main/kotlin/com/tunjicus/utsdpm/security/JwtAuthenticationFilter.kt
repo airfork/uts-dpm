@@ -4,65 +4,51 @@ import com.tunjicus.utsdpm.repositories.UserRepository
 import jakarta.servlet.FilterChain
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
-import org.slf4j.LoggerFactory
-import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.http.HttpStatus
-import org.springframework.http.MediaType
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken
 import org.springframework.security.core.context.SecurityContextHolder
-import org.springframework.security.core.userdetails.UserDetailsService
 import org.springframework.security.web.authentication.WebAuthenticationDetailsSource
 import org.springframework.web.filter.OncePerRequestFilter
 
-class JwtAuthenticationFilter : OncePerRequestFilter() {
+class JwtAuthenticationFilter(
+  private val jwtProvider: JwtProvider,
+  private val userRepository: UserRepository
+) : OncePerRequestFilter() {
 
-  @Autowired private lateinit var jwtProvider: JwtProvider
-  @Autowired private lateinit var userDetailsService: UserDetailsService
-  @Autowired private lateinit var userRepository: UserRepository
-
-  companion object {
-    private val LOGGER = LoggerFactory.getLogger(JwtAuthenticationFilter::class.java)
-  }
+  override fun shouldNotFilter(request: HttpServletRequest) = publicAuthPost.matches(request)
 
   override fun doFilterInternal(
     request: HttpServletRequest,
     response: HttpServletResponse,
     filterChain: FilterChain
   ) {
-    try {
-      val jwt = getJwtFromRequest(request)
-      if (jwt != null && jwtProvider.validateToken(jwt)) {
-        val username = jwtProvider.getUserUsernameFromJWT(jwt)
-        val userDetails = userDetailsService.loadUserByUsername(username)
-
-        val authentication =
-          UsernamePasswordAuthenticationToken(userDetails, null, userDetails.authorities)
-        authentication.details = WebAuthenticationDetailsSource().buildDetails(request)
-        SecurityContextHolder.getContext().authentication = authentication
-
-        // send 'error' response if user needs to change password
-        val user = userRepository.findByUsername(username)
-        if (user != null && !user.changed!!) {
-          if (
-            !request.requestURL.contains("/changePassword", true) &&
-              !request.requestURL.contains("/changeCheck", true)
-          ) {
-            response.status = HttpStatus.SEE_OTHER.value()
-            response.contentType = MediaType.APPLICATION_JSON_VALUE
-            return
-          }
-        }
+    val user = request.getHeader("Authorization")
+      ?.takeIf { it.startsWith("Bearer ") }
+      ?.substring(7)
+      ?.let(jwtProvider::verifiedSession)
+      ?.let { session ->
+        userRepository.findByIdAndEnabledTrue(session.accountId)
+          ?.takeIf { it.credentialRevision == session.credentialRevision }
       }
-    } catch (ex: Exception) {
-      LOGGER.error("Could not set user authentication in security context", ex)
-    }
 
+    if (user != null) {
+      if (user.changed != true && !request.isPasswordSetup()) {
+        response.status = HttpServletResponse.SC_SEE_OTHER
+        return
+      }
+      val principal = UserPrincipal.fromUser(user)
+      val authentication =
+        UsernamePasswordAuthenticationToken(principal, null, principal.authorities)
+      authentication.details = WebAuthenticationDetailsSource().buildDetails(request)
+      SecurityContextHolder.getContext().authentication = authentication
+    }
     filterChain.doFilter(request, response)
   }
 
-  private fun getJwtFromRequest(request: HttpServletRequest): String? {
-    val bearerToken: String? = request.getHeader("Authorization")
-    return if (bearerToken != null && bearerToken.startsWith("Bearer ")) bearerToken.substring(7)
-    else null
+  private fun HttpServletRequest.pathWithinApplication() = requestURI.removePrefix(contextPath)
+
+  private fun HttpServletRequest.isPasswordSetup() = when (method) {
+    "GET" -> pathWithinApplication() in setOf("/api/auth/session", "/api/auth/changeCheck")
+    "PATCH" -> pathWithinApplication() == "/api/auth/changePassword"
+    else -> false
   }
 }

@@ -1,38 +1,23 @@
 package com.tunjicus.utsdpm.helpers
 
-import com.tunjicus.utsdpm.models.AutogenDpm
+import com.tunjicus.utsdpm.models.Shift
 
-class BlockComparator : Comparator<AutogenDpm> {
-  override fun compare(o1: AutogenDpm, o2: AutogenDpm): Int {
-    val contentA = extractBracketContent(o1.block)
-    val contentB = extractBracketContent(o2.block)
+// Keep the established numeric-then-alphabetical block order. A long or
+// malformed label must reach review instead of failing integer conversion.
+class BlockComparator : Comparator<Shift> {
+  private fun content(block: String) = block.substringAfter('[').substringBefore(']')
 
-    val isANumeric = contentA.all { it.isDigit() }
-    val isBNumeric = contentB.all { it.isDigit() }
-
-    return when {
-      // Both are numeric - compare as numbers
-      isANumeric && isBNumeric -> contentA.toInt().compareTo(contentB.toInt())
-
-      // A is numeric, B is not - A comes first
-      isANumeric && !isBNumeric -> -1
-
-      // B is numeric, A is not - B comes first
-      !isANumeric && isBNumeric -> 1
-
-      // Neither is numeric - compare alphabetically
-      else -> contentA.compareTo(contentB)
+  override fun compare(a: Shift, b: Shift): Int {
+    val left = content(a.block)
+    val right = content(b.block)
+    val first = left.toLongOrNull()
+    val second = right.toLongOrNull()
+    val order = when {
+      first != null && second != null -> first.compareTo(second)
+      first != null -> -1
+      second != null -> 1
+      else -> left.compareTo(right)
     }
-  }
-
-  fun extractBracketContent(value: String): String {
-    val openBracket = value.indexOf('[')
-    val closeBracket = value.indexOf(']')
-
-    if (openBracket != -1 && closeBracket != -1 && openBracket < closeBracket) {
-      return value.substring(openBracket + 1, closeBracket)
-    }
-
-    return value // Return original if brackets aren't found
+    return if (order != 0) order else a.shiftId.compareTo(b.shiftId)
   }
 }

@@ -3,6 +3,7 @@ package com.tunjicus.utsdpm
 import com.tunjicus.utsdpm.configs.AppProperties
 import com.tunjicus.utsdpm.configs.EmailProperties
 import com.tunjicus.utsdpm.configs.JwtProperties
+import com.tunjicus.utsdpm.configs.ReleaseConfig
 import io.swagger.v3.oas.annotations.OpenAPIDefinition
 import io.swagger.v3.oas.annotations.enums.SecuritySchemeIn
 import io.swagger.v3.oas.annotations.enums.SecuritySchemeType
@@ -14,8 +15,8 @@ import org.springframework.boot.autoconfigure.SpringBootApplication
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.runApplication
 import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Import
 import org.springframework.scheduling.annotation.EnableAsync
-import org.springframework.scheduling.annotation.EnableScheduling
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor
 
 @OpenAPIDefinition(
@@ -35,7 +36,7 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor
     scheme = "Bearer",
     type = SecuritySchemeType.APIKEY)
 @SpringBootApplication
-@EnableScheduling
+@Import(ReleaseConfig::class)
 @EnableAsync
 @EnableConfigurationProperties(AppProperties::class, EmailProperties::class, JwtProperties::class)
 class UtsDpmBackendApplication

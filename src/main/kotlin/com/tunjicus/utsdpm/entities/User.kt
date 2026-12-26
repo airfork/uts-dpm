@@ -2,9 +2,13 @@ package com.tunjicus.utsdpm.entities
 
 import com.tunjicus.utsdpm.enums.RoleName
 import jakarta.persistence.*
+import org.hibernate.annotations.ColumnDefault
+import org.hibernate.annotations.DynamicUpdate
 
 @Entity
 @Table(name = "users")
+// A profile or balance write must never restore an unchanged, stale recovery address.
+@DynamicUpdate
 class User {
   @Id @GeneratedValue(strategy = GenerationType.IDENTITY) @Column(name = "id") var id: Int? = null
 
@@ -12,7 +16,7 @@ class User {
 
   @Column(name = "username", nullable = false, length = 40) var username: String? = null
 
-  @Column(name = "password", nullable = false, length = 60, columnDefinition = "bpchar")
+  @Column(name = "password", nullable = false, length = 60, columnDefinition = "bpchar", updatable = false)
   var password: String? = null
 
   @Column(name = "firstname", nullable = false, length = 60) var firstname: String? = null
@@ -21,7 +25,28 @@ class User {
 
   @Column(name = "fulltime", nullable = false) var fullTime: Boolean? = null
 
-  @Column(name = "changed") var changed: Boolean? = false
+  // Account access is controlled separately. Ordinary profile or balance saves may be stale.
+  @ColumnDefault("true")
+  @Column(name = "enabled", nullable = false, updatable = false)
+  var enabled: Boolean = true
+    protected set
+
+  @ColumnDefault("0")
+  @Column(name = "revision", nullable = false, insertable = false, updatable = false)
+  var revision: Long = 0
+    protected set
+
+  @ColumnDefault("0")
+  @Column(name = "address_revision", nullable = false, insertable = false, updatable = false)
+  var addressRevision: Long = 0
+    protected set
+
+  @ColumnDefault("0")
+  @Column(name = "credential_revision", nullable = false, insertable = false, updatable = false)
+  var credentialRevision: Long = 0
+    protected set
+
+  @Column(name = "changed", updatable = false) var changed: Boolean? = false
 
   @Column(name = "points", columnDefinition = "int2") var points: Int? = null
 
@@ -80,6 +105,10 @@ class User {
     result = 31 * result + (role?.hashCode() ?: 0)
     return result
   }
+
+  fun displayName() = "${firstname.orEmpty().trim()} ${lastname.orEmpty().trim()}".trim()
+
+  fun currentRole() = role?.roleName?.name ?: "DRIVER"
 
   fun hasAnyRole(vararg roles: RoleName): Boolean {
     // shadow role to avoid smart cast issues

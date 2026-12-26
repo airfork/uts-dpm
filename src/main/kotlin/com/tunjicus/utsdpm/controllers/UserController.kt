@@ -18,9 +18,12 @@ import io.swagger.v3.oas.annotations.tags.Tag
 import jakarta.validation.Valid
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
+import org.springframework.http.ResponseEntity
+import org.springframework.http.converter.HttpMessageNotReadableException
 import org.springframework.security.access.prepost.PreAuthorize
 import org.springframework.validation.annotation.Validated
 import org.springframework.web.bind.annotation.*
+import org.springframework.web.server.ResponseStatusException
 
 @Validated
 @RestController
@@ -28,8 +31,17 @@ import org.springframework.web.bind.annotation.*
 @RequestMapping(value = ["/api/users"], produces = [MediaType.APPLICATION_JSON_VALUE])
 class UserController(private val userService: UserService) {
 
+  // A container error dispatch would pass through session authentication again.
+  @ExceptionHandler(HttpMessageNotReadableException::class)
+  @ResponseStatus(HttpStatus.BAD_REQUEST)
+  fun invalidProfileInput() {}
+
+  @ExceptionHandler(ResponseStatusException::class)
+  fun profileRejected(error: ResponseStatusException): ResponseEntity<Void> =
+      ResponseEntity.status(error.statusCode).build()
+
   @Operation(
-    summary = "Gets the names of all the users",
+    summary = "List DPM recipients and distinguish duplicate names by account ID",
     responses =
       [
         ApiResponse(
@@ -42,10 +54,19 @@ class UserController(private val userService: UserService) {
           responseCode = "401",
           description = "Unauthorized, need to login",
           content = [Content(schema = Schema(implementation = SecurityExceptionResponse::class))]
-        )]
+        ),
+        ApiResponse(responseCode = "403", description = "Requires permission to enter DPMs")]
   )
+  @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER', 'SUPERVISOR', 'ANALYST')")
   @GetMapping("/names")
   fun getAllUserNames(): Collection<UsernameDto> = userService.getAllUserNames()
+
+  @PreAuthorize("hasRole('ADMIN')")
+  @GetMapping("/{id}")
+  fun retiredProfile(@PathVariable id: String): ResponseEntity<Map<String, String>> {
+    if (id.toIntOrNull() == null) throw UserNotFoundException(id)
+    return refreshRequired()
+  }
 
   @Operation(
     summary = "Gets info on the user with the passed in id",
@@ -73,7 +94,7 @@ class UserController(private val userService: UserService) {
         )]
   )
   @PreAuthorize("hasRole('ADMIN')")
-  @GetMapping("/{id}")
+  @GetMapping("/{id}/profile")
   fun getUser(@PathVariable id: String): GetUserDetailDto {
     return try {
       userService.findById(id.toInt())
@@ -83,7 +104,7 @@ class UserController(private val userService: UserService) {
   }
 
   @Operation(
-    summary = "Updates user information",
+    summary = "Updates names, email or role. Use roster transfers for assignments and loss of review rights.",
     responses =
       [
         ApiResponse(
@@ -92,7 +113,7 @@ class UserController(private val userService: UserService) {
         ),
         ApiResponse(
           responseCode = "400",
-          description = "Bad request, likely due to being unable to find the manager",
+          description = "Invalid profile data or attempted assignment, balance or employment change",
           content = [Content(schema = Schema(implementation = ExceptionResponse::class))]
         ),
         ApiResponse(
@@ -108,6 +129,12 @@ class UserController(private val userService: UserService) {
         ApiResponse(
           responseCode = "404",
           description = "Failed to find user with passed in id",
+          content = [Content(schema = Schema(implementation = ExceptionResponse::class))]
+        ),
+        ApiResponse(responseCode = "409", description = "Stale email or role revision, or a roster transfer is required"),
+        ApiResponse(
+          responseCode = "422",
+          description = "The email is already assigned to another account",
           content = [Content(schema = Schema(implementation = ExceptionResponse::class))]
         )]
   )
@@ -152,7 +179,7 @@ class UserController(private val userService: UserService) {
         ),
         ApiResponse(
           responseCode = "400",
-          description = "Failed to validate input object",
+          description = "Invalid profile or ineligible managerId",
           content = [Content(schema = Schema(implementation = ExceptionResponses::class))]
         ),
         ApiResponse(
@@ -167,9 +194,7 @@ class UserController(private val userService: UserService) {
         ),
         ApiResponse(
           responseCode = "422",
-          description =
-            "Something went wrong with the data in the input object. Likely the manager doesn't exist " +
-              "or a user with that username already exists",
+          description = "The email is already assigned to another account",
           content = [Content(schema = Schema(implementation = ExceptionResponses::class))]
         ),
       ]
@@ -178,139 +203,4 @@ class UserController(private val userService: UserService) {
   @ResponseStatus(HttpStatus.CREATED)
   @PostMapping
   fun createUser(@Valid @RequestBody dto: CreateUserDto) = userService.createUser(dto)
-
-  @Operation(
-    summary = "Resets the points balance of all part-timers and ignores all of their approved DPMs",
-    responses =
-      [
-        ApiResponse(responseCode = "200", description = "Reset was completed successfully"),
-        ApiResponse(
-          responseCode = "401",
-          description = "Unauthorized, need to login",
-          content = [Content(schema = Schema(implementation = SecurityExceptionResponse::class))]
-        ),
-        ApiResponse(
-          responseCode = "403",
-          description = "User does not have the correct permissions to perform this action",
-          content = [Content(schema = Schema(implementation = SecurityExceptionResponse::class))]
-        ),
-      ]
-  )
-  @PreAuthorize("hasRole('ADMIN')")
-  @PatchMapping("/points/reset")
-  fun resetPointBalances() = userService.resetPointBalances()
-
-  @Operation(
-    summary = "Deletes the specified user",
-    responses =
-      [
-        ApiResponse(responseCode = "200", description = "User was successfully deleted"),
-        ApiResponse(
-          responseCode = "400",
-          description = "Bad request, likely due to trying to self-delete",
-          content = [Content(schema = Schema(implementation = ExceptionResponse::class))]
-        ),
-        ApiResponse(
-          responseCode = "401",
-          description = "Unauthorized, need to login",
-          content = [Content(schema = Schema(implementation = SecurityExceptionResponse::class))]
-        ),
-        ApiResponse(
-          responseCode = "403",
-          description = "User does not have the correct permissions to perform this action",
-          content = [Content(schema = Schema(implementation = SecurityExceptionResponse::class))]
-        ),
-        ApiResponse(
-          responseCode = "404",
-          description = "Failed to find a user with the passed in id",
-          content = [Content(schema = Schema(implementation = ExceptionResponse::class))]
-        ),
-      ]
-  )
-  @PreAuthorize("hasRole('ADMIN')")
-  @DeleteMapping("/{id}")
-  fun delete(@PathVariable id: Int) = userService.deleteUser(id)
-
-  @Operation(
-    summary = "Sends the user their points balance via email",
-    responses =
-      [
-        ApiResponse(
-          responseCode = "200",
-          description =
-            "Email request went through successfully. The email send itself might fail later"
-        ),
-        ApiResponse(
-          responseCode = "401",
-          description = "Unauthorized, need to login",
-          content = [Content(schema = Schema(implementation = SecurityExceptionResponse::class))]
-        ),
-        ApiResponse(
-          responseCode = "403",
-          description = "User does not have the correct permissions to perform this action",
-          content = [Content(schema = Schema(implementation = SecurityExceptionResponse::class))]
-        ),
-        ApiResponse(
-          responseCode = "404",
-          description = "Failed to find a user with the passed in id",
-          content = [Content(schema = Schema(implementation = ExceptionResponse::class))]
-        ),
-      ]
-  )
-  @PreAuthorize("hasRole('ADMIN')")
-  @GetMapping("/{id}/points")
-  fun sendUserPointsEmail(@PathVariable id: Int) = userService.sendPointsEmail(id)
-
-  @Operation(
-    summary = "Resets the user's password and sends them an email",
-    responses =
-      [
-        ApiResponse(
-          responseCode = "200",
-          description = "Password reset and email sent. The email send itself might fail later"
-        ),
-        ApiResponse(
-          responseCode = "401",
-          description = "Unauthorized, need to login",
-          content = [Content(schema = Schema(implementation = SecurityExceptionResponse::class))]
-        ),
-        ApiResponse(
-          responseCode = "403",
-          description = "User does not have the correct permissions to perform this action",
-          content = [Content(schema = Schema(implementation = SecurityExceptionResponse::class))]
-        ),
-        ApiResponse(
-          responseCode = "404",
-          description = "Failed to find a user with the passed in id",
-          content = [Content(schema = Schema(implementation = ExceptionResponse::class))]
-        ),
-      ]
-  )
-  @PreAuthorize("hasRole('ADMIN')")
-  @GetMapping("/{id}/reset")
-  fun resetUserPassword(@PathVariable id: Int) = userService.resetPassword(id)
-
-  @Operation(
-    summary = "Sends a points balance email to all users",
-    responses =
-      [
-        ApiResponse(
-          responseCode = "200",
-          description = "Emails have been sent. The email send itself might fail later"
-        ),
-        ApiResponse(
-          responseCode = "401",
-          description = "Unauthorized, need to login",
-          content = [Content(schema = Schema(implementation = SecurityExceptionResponse::class))]
-        ),
-        ApiResponse(
-          responseCode = "403",
-          description = "User does not have the correct permissions to perform this action",
-          content = [Content(schema = Schema(implementation = SecurityExceptionResponse::class))]
-        ),
-      ]
-  )
-  @PreAuthorize("hasRole('ADMIN')")
-  @GetMapping("/points")
-  fun sendPointsEmailAll() = userService.sendPointsEmailAll()
 }

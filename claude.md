@@ -25,10 +25,12 @@ controllers/ → services/ → repositories/ → entities/
 
 ### Autogen Flow
 
-1. `GET /api/autogen` → `AutogenService.autogenDtos()`
+1. `GET /api/autogen/preview` → `ReviewedCommands.current()`
 2. Fetches shifts via `ShiftProvider` (real or mock)
 3. Filters by: color mapping, block format (`[...]`), published status
-4. Transforms `Shift` → `AutogenDpm` → `UserDpm`
+4. Register and execute the reviewed input under `/api/autogen/requests`.
+
+Authorized legacy reads of `GET /api/autogen` and `GET /api/users/{id}` return HTTP 410. Read profiles at `GET /api/users/{id}/profile`. See [refresh guidance](README.md#refresh-older-clients).
 
 ## Configuration
 
@@ -40,6 +42,7 @@ controllers/ → services/ → repositories/ → entities/
 | `app.w2wKey` | When2Work API key |
 | `app.jwt.*` | JWT settings |
 | `app.email.*` | Email settings |
+| `app.email.support` | Fallback contact for DPM and balance mail. Without it, mail for a driver with no eligible manager is not sent |
 
 ### Profiles
 

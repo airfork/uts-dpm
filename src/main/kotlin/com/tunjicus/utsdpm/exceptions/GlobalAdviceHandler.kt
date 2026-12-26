@@ -41,11 +41,8 @@ class GlobalAdviceHandler(private val request: HttpServletRequest) {
   }
 
   @ExceptionHandler(
-      InvalidDataGenDateException::class,
       UserRoleNotFoundException::class,
-      ManagerNotFoundException::class,
-      SelfDeleteException::class,
-      InvalidDpmGroupUpdateException::class)
+      ManagerNotFoundException::class)
   fun handleBadRequestExceptions(ex: RuntimeException): ResponseEntity<ExceptionResponse> {
     LOGGER.warn(ex.message)
     return createExceptionResponse(HttpStatus.BAD_REQUEST, ex.localizedMessage)
@@ -56,6 +53,10 @@ class GlobalAdviceHandler(private val request: HttpServletRequest) {
     LOGGER.warn(ex.message)
     return createExceptionResponse(HttpStatus.INTERNAL_SERVER_ERROR, ex.localizedMessage)
   }
+
+  @ExceptionHandler(StaleAddressException::class)
+  fun handleStaleAddress(ex: StaleAddressException): ResponseEntity<ExceptionResponse> =
+      createExceptionResponse(HttpStatus.CONFLICT, ex.localizedMessage)
 
   @ExceptionHandler(AutoSubmitAlreadyCalledException::class)
   fun handleAutoSubmitAlreadyCalledException(

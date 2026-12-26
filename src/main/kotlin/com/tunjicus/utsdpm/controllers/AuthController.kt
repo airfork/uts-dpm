@@ -4,6 +4,7 @@ import com.tunjicus.utsdpm.dtos.ChangePasswordDto
 import com.tunjicus.utsdpm.dtos.ChangeRequiredDto
 import com.tunjicus.utsdpm.dtos.LoginDto
 import com.tunjicus.utsdpm.dtos.LoginResponseDto
+import com.tunjicus.utsdpm.dtos.SessionDto
 import com.tunjicus.utsdpm.exceptions.ExceptionResponse
 import com.tunjicus.utsdpm.exceptions.ExceptionResponses
 import com.tunjicus.utsdpm.exceptions.SecurityExceptionResponse
@@ -28,7 +29,6 @@ import org.springframework.web.bind.annotation.RestController
 @RestController
 @RequestMapping(value = ["/api/auth"], produces = [MediaType.APPLICATION_JSON_VALUE])
 @Tag(name = "Auth", description = "Holds the authentication endpoints")
-@SecurityRequirements
 class AuthController(private val authService: AuthService) {
 
   @Operation(
@@ -45,8 +45,13 @@ class AuthController(private val authService: AuthService) {
           description = "Authentication failed for the username and password entered"
         )]
   )
+  @SecurityRequirements
   @PostMapping("/login")
   fun authenticate(@RequestBody dto: LoginDto) = authService.authenticateUser(dto)
+
+  @Operation(summary = "Get the current account and permissions")
+  @GetMapping("/session")
+  fun session(): SessionDto = authService.session()
 
   @Operation(
     summary = "Check to see if the user needs to change their password",
@@ -76,13 +81,13 @@ class AuthController(private val authService: AuthService) {
         ApiResponse(
           responseCode = "401",
           description =
-            "Unauthorized. Either login is required or the currentPassword was incorrect",
+            "Unauthorized. Login is required",
           content = [Content(schema = Schema(implementation = SecurityExceptionResponse::class))]
         ),
         ApiResponse(
           responseCode = "422",
           description =
-            "Validation checks failed on the password fields themselves. I.e. the new password matches the current one",
+            "The current password was incorrect or password validation failed",
           content = [Content(schema = Schema(implementation = ExceptionResponse::class))]
         ),
       ]
